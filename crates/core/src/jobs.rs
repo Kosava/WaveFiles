@@ -498,3 +498,68 @@ mod pause_tests {
         }
     }
 }
+#[cfg(test)]
+mod audit {
+    use super::*;
+    use std::fs;
+    fn run1(op: Op) -> JobOutcome {
+        run(op, &AtomicBool::new(false), &mut |_| {})
+    }
+    #[test]
+    fn double_rename() {
+        let root = tempfile::tempdir().unwrap();
+        let p = |s: &str| root.path().join(s);
+        fs::write(p("a"), "data").unwrap();
+        let rename = |a, b| {
+            run1(Op::Rename {
+                from: p(a),
+                to: p(b),
+            })
+            .undo
+            .unwrap()
+        };
+        let first = rename("a", "b");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let second = rename("b", "c");
+        assert!(run1(Op::Undo(second)).error.is_none());
+        assert_eq!(run1(Op::Undo(first)).error, None);
+    }
+    #[test]
+    fn undo_rename_refuses_modified_file() {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        fs::write(&a, b"test").unwrap();
+        let record = run1(Op::Rename {
+            from: a.clone(),
+            to: b.clone(),
+        })
+        .undo
+        .unwrap();
+        fs::write(&b, b"new contents").unwrap();
+        assert!(run1(Op::Undo(record)).error.is_some());
+        assert!(!a.exists());
+        assert_eq!(fs::read(b).unwrap(), b"new contents");
+    }
+    #[test]
+    fn incomplete_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("folder");
+        fs::create_dir(&src).unwrap();
+        let dst = root.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        assert!(std::process::Command::new("mkfifo")
+            .arg(src.join("pipe"))
+            .status()
+            .unwrap()
+            .success());
+        let out = run1(Op::Copy {
+            srcs: vec![src],
+            dst: dst.clone(),
+            on_conflict: OnConflict::KeepBoth,
+        });
+        assert!(out.error.is_some());
+        assert_eq!(fs::read_dir(dst).unwrap().count(), 0);
+        assert!(root.path().join("folder/pipe").exists());
+    }
+}

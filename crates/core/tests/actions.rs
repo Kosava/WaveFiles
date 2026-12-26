@@ -3,11 +3,13 @@ use std::path::Path;
 
 #[test]
 fn commands_survive_settings_roundtrip() {
-    let mut s = Settings::default();
-    s.actions = vec![
-        "Čitaj = kate --encoding=utf8 %f".into(),
-        "Folder = code %d".into(),
-    ];
+    let mut s = Settings {
+        actions: vec![
+            "Čitaj = kate --encoding=utf8 %f".into(),
+            "Folder = code %d".into(),
+        ],
+        ..Default::default()
+    };
     assert_eq!(Settings::parse(&s.to_text()).actions, s.actions);
     s.actions.clear();
     assert!(Settings::parse(&s.to_text()).actions.is_empty());

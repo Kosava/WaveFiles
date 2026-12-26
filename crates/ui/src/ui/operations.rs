@@ -1011,7 +1011,7 @@ mod shelf_tests {
         assert!(ui.local.borrow().queue.is_empty());
         let clip = ui.ws.borrow().clipboard.clone().unwrap();
         assert!(clip.cut);
-        assert_eq!(clip.paths, [src.clone()]);
+        assert_eq!(clip.paths, std::slice::from_ref(&src));
         assert_eq!(fs::read(src).unwrap(), b"original");
     }
 

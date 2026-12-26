@@ -199,3 +199,32 @@ fn failed_replace_preserves_previous_version() {
     assert!(out.error.is_some());
     assert_eq!(fs::read(&target).unwrap(), b"previous");
 }
+
+#[test]
+fn cross_device_hardlinks_with_external_sibling() {
+    let (root, src, _) = pair();
+    let Some(dst) = other_device(root.path()) else {
+        return;
+    };
+    fs::create_dir_all(src.join("sub")).unwrap();
+    let external = root.path().join("external");
+    fs::write(&external, b"keep").unwrap();
+    for name in ["a", "sub/b", "c"] {
+        fs::hard_link(&external, src.join(name)).unwrap();
+    }
+    let result = run(Op::Move {
+        srcs: vec![src.clone()],
+        dst: dst.path().into(),
+        on_conflict: KeepBoth,
+    });
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert!(!src.exists());
+    assert_eq!(fs::read(&external).unwrap(), b"keep");
+    assert_eq!(fs::metadata(&external).unwrap().nlink(), 1);
+    for name in ["a", "sub/b", "c"] {
+        assert_eq!(
+            fs::read(dst.path().join("item").join(name)).unwrap(),
+            b"keep"
+        );
+    }
+}

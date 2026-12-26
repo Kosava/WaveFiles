@@ -37,7 +37,11 @@ crates/
 Prije Copy i Move program sprema privatni izvještaj u `$XDG_STATE_HOME/slintcommander/transfers`
 (obično `~/.local/state/slintcommander/transfers`). Ako upis izvještaja ne uspije, prenos se zaustavlja.
 Pri normalnom završetku posla izvještaj se uklanja, uključujući otkazivanje i prijavljene greške.
-Poslije pada aplikacije pregledaj navedene putanje, provjeri oba foldera i tek onda ukloni odgovarajući .txt.
+Poslije pada aplikacije pregledaj navedene putanje, provjeri oba foldera prije ponovnog pokušaja.
+„Skloni upozorenje“ mijenja nastavak prikazanih izvještaja iz .txt u .seen i čuva sadržaj.
+Esc ostavlja upozorenje za naredno pokretanje.
+Po pravilu se potvrđeni izvještaji čuvaju trajno. Pokretanje sa `WAVEFILES_SEEN_DAYS=90 wavefiles`
+uklanja potvrđene izvještaje starije od 90 dana. Nepotvrđeni izvještaji ostaju sačuvani.
 Izvještaj bilježi namjeru. Nema automatskog nastavka ni evidencije svakog prenesenog bajta.
 
 ## Stabilnost 0.2.0

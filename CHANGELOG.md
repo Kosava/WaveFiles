@@ -2,6 +2,19 @@
 
 Broj iza crtice označava izdanje Arch paketa. Starija izdanja do 0.4.0-3 nosila su ime SlintCommander.
 
+## 0.5.1-1
+
+* Premeštanje foldera između diskova prepoznaje promene broja tvrdih veza koje je napravio sam WaveFiles. Kopije na odredištu su zasebni fajlovi.
+* Kopiranje novog foldera objavljuje konačno ime tek kad se celo stablo uspešno kopira. Spajanje sa postojećim folderom i dalje radi po stavkama.
+* Uzastopna preimenovanja mogu se opozvati redom. Provera identiteta, veličine, vremena izmene i dozvola ostaje aktivna.
+* Uređivanje ZIP i TAR arhiva izričito oslobađa bravu po završetku i nakon greške.
+* Izveštaji o prenosima odmah oslobađaju bravu i kada paralelno startuje drugi proces.
+* Opciona promenljiva WAVEFILES_SEEN_DAYS određuje koliko dana se čuvaju potvrđeni izveštaji. Podrazumevano ostaju sačuvani.
+
+## 0.5.0-5
+
+Dugme „Skloni upozorenje“ sklanja upozorenje za prikazane prenose. Izveštaji ostaju u istom folderu sa nastavkom .seen. Novi prekidi i dalje pokreću upozorenje.
+
 ## 0.5.0-4
 
 Paket sada sadrži istoriju izmena u `/usr/share/doc/wavefiles/CHANGELOG.md`. Pri proveri paketa proverava se i da li je novo izdanje opisano. Aplikacija je ostala ista kao u 0.5.0-3.

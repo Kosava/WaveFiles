@@ -1,11 +1,11 @@
 # Maintainer: Alen
 # Build from this very folder:   makepkg -si
 pkgname=wavefiles
-provides=('slintcommander=0.5.0')
+provides=('slintcommander=0.5.1')
 conflicts=('slintcommander')
 replaces=('slintcommander')
-pkgver=0.5.0
-pkgrel=4
+pkgver=0.5.1
+pkgrel=1
 pkgdesc='WaveFiles - native dual-pane file manager (Rust + Slint) with tabs, drag & drop, thumbnails and mounting'
 arch=('x86_64' 'aarch64')
 license=('MIT')

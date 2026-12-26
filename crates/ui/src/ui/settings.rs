@@ -483,8 +483,10 @@ fn custom_action_draft_and_menu() {
     ui.change_action(-1, "Edit = kate %f");
     ui.change_action(1, "");
     assert_eq!(ui.action_list(), ["Folder = code %d"]);
-    let mut settings = tools::Settings::default();
-    settings.actions = ui.action_list();
+    let settings = tools::Settings {
+        actions: ui.action_list(),
+        ..Default::default()
+    };
     ui.local.borrow_mut().settings = Some(settings);
     ui.show_menu(false, 0., 0.);
     let items = win.global::<UiState>().get_dialog_items();

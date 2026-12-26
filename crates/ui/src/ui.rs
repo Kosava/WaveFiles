@@ -61,6 +61,7 @@ pub fn with_ui(f: impl FnOnce(&Rc<Ui>)) {
 
 #[derive(Clone)]
 pub enum DialogAction {
+    Recovery(fm_core::recovery::Notice),
     Palette(Vec<(String, MenuAct)>, Vec<usize>),
     SyncDirection([PathBuf; 2], bool),
     Sync(fm_core::ops::sync::Plan),
@@ -567,16 +568,21 @@ impl Ui {
         self.local.borrow_mut().folder_views = fm_core::folder_views::FolderViews::load();
         std::thread::spawn(fm_core::archive::clean_cache);
         std::thread::spawn(|| {
-            if let Some(msg) = fm_core::recovery::notice() {
+            if let Some(notice) = fm_core::recovery::notice() {
+                let msg = notice.message();
                 let _ = slint::invoke_from_event_loop(move || {
                     with_ui(|ui| {
                         if matches!(ui.local.borrow().mode, Mode::Normal) {
-                            ui.info_dialog(
+                            ui.open_dialog(
+                                DialogAction::Recovery(notice),
+                                2,
                                 fm_core::i18n::text(
                                     "Check interrupted transfers",
                                     "Proveri prekinute prenose",
                                 ),
                                 &msg,
+                                "",
+                                fm_core::i18n::text("Dismiss", "Skloni upozorenje"),
                             )
                         } else {
                             ui.flash(&msg)

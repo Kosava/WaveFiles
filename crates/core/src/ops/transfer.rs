@@ -7,6 +7,8 @@ use std::os::unix::fs::MetadataExt;
 pub struct Stamp {
     dev: u64,
     ino: u64,
+    links: u64,
+    owner: (u32, u32),
     mode: u32,
     pub(super) size: u64,
     pub(super) modified: (i64, i64),
@@ -18,11 +20,19 @@ impl Stamp {
         Ok(Self {
             dev: m.dev(),
             ino: m.ino(),
+            links: m.nlink(),
+            owner: (m.uid(), m.gid()),
             mode: m.mode(),
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
             changed: (m.ctime(), m.ctime_nsec()),
         })
+    }
+    // A rename changes ctime even when the same file returns to its old name.
+    pub(super) fn same_after_rename(&self, other: &Self) -> bool {
+        let mut expected = self.clone();
+        expected.changed = other.changed;
+        expected == *other
     }
     pub(super) fn kind(&self) -> u32 {
         self.mode & 0o170000
@@ -120,15 +130,20 @@ pub(super) fn across(src: &Path, dst: &Path, ctx: &mut Ctx, replace: bool) -> Op
     }
     // Reverse path order visits children first. Never remove a directory recursively:
     // new entries belong to another writer and must survive this move.
+    // Unlinking a sibling changes both nlink and ctime on this inode.
+    // Read the new ctime from a pinned descriptor, never from an unverified path.
+    let mut unlinked = BTreeMap::new();
     for (key, stamp) in before.iter().rev() {
         ctx.check()?;
         let from = at(src, key);
         let to = at(dst, key);
         let now = Stamp::read(&from)?;
+        let id = (stamp.dev, stamp.ino);
+        let expected = unlinked.get(&id).unwrap_or(stamp);
         let valid = if stamp.is_dir() {
             now.is_dir() && (now.dev, now.ino) == (stamp.dev, stamp.ino)
         } else {
-            &now == stamp
+            &now == expected
         };
         if !valid || copied.get(key) != Some(&Stamp::read(&to)?) {
             return Err(crate::local_format!(
@@ -137,6 +152,19 @@ pub(super) fn across(src: &Path, dst: &Path, ctx: &mut Ctx, replace: bool) -> Op
                 from.display()
             ));
         }
+        let pinned = if !stamp.is_dir() && now.links > 1 {
+            use rustix::fs::{open, Mode, OFlags};
+            Some(File::from(
+                open(
+                    &from,
+                    OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|e| err(&from, e.into()))?,
+            ))
+        } else {
+            None
+        };
         let result = if stamp.is_dir() {
             fs::remove_dir(&from)
         } else {
@@ -149,6 +177,20 @@ pub(super) fn across(src: &Path, dst: &Path, ctx: &mut Ctx, replace: bool) -> Op
                 from.display()
             )
         })?;
+        if let Some(file) = pinned {
+            let m = file.metadata().map_err(|e| err(&from, e))?;
+            if (m.dev(), m.ino()) != id || m.nlink() != now.links - 1 {
+                return Err(crate::i18n::text(
+                    "Hard links changed during move",
+                    "Veze fajla su promenjene tokom premeštanja",
+                )
+                .into());
+            }
+            let mut next = now;
+            next.links -= 1;
+            next.changed = (m.ctime(), m.ctime_nsec());
+            unlinked.insert(id, next);
+        }
     }
     Ok(())
 }
@@ -168,4 +210,22 @@ fn sync_dir(path: &Path) -> OpResult<()> {
                 path.display()
             )
         })
+}
+#[test]
+fn audit_hardlinks() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("folder");
+    fs::create_dir(&src).unwrap();
+    let dst = root.path().join("dst");
+    fs::write(src.join("a"), "test").unwrap();
+    fs::hard_link(src.join("a"), src.join("b")).unwrap();
+    let flag = AtomicBool::new(false);
+    let mut cb = |_: &Progress| {};
+    let mut ctx = Ctx::new(&flag, &mut cb);
+    let res = across(&src, &dst, &mut ctx, false);
+    res.unwrap();
+    assert!(!src.exists());
+    for name in ["a", "b"] {
+        assert_eq!(fs::read(dst.join(name)).unwrap(), b"test");
+    }
 }

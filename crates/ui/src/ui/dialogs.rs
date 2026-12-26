@@ -74,6 +74,23 @@ impl Ui {
         let name = value.trim();
         let valid_name = !name.is_empty() && name != "." && name != ".." && !name.contains('/');
         match action {
+            DialogAction::Recovery(notice) => {
+                std::thread::spawn(move || {
+                    if let Err(e) = notice.acknowledge() {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            with_ui(|ui| {
+                                ui.flash(&format!(
+                                    "{}: {e}",
+                                    fm_core::i18n::text(
+                                        "Could not dismiss warning",
+                                        "Upozorenje nije sklonjeno"
+                                    )
+                                ))
+                            })
+                        });
+                    }
+                });
+            }
             DialogAction::Palette(items, visible) => {
                 let idx = self
                     .with_win_ret(|w| w.global::<UiState>().get_dialog_index())

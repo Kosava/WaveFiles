@@ -25,6 +25,15 @@ pub fn edit(dir: &Path, items: &[PathBuf], change: Change) -> Result<Update, Str
     rewrite(&cache_root(), &archive, &content, dir, items, change)
 }
 
+// A child forked by another thread may briefly inherit the open file
+// description. Release the advisory lock explicitly on every return path.
+struct EditLock<'a>(&'a fs::File);
+impl Drop for EditLock<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 fn rewrite(
     root: &Path,
     archive: &Path,
@@ -71,6 +80,7 @@ fn rewrite(
         .open(archive)
         .map_err(io)?;
     original.try_lock().map_err(|e| e.to_string())?;
+    let _lock = EditLock(&original);
     let md = original.metadata().map_err(io)?;
     if !md.is_file() || md.nlink() != 1 || md.permissions().readonly() {
         return Err(text(
@@ -211,7 +221,7 @@ mod tests {
         assert_eq!(fs::read(new.join("docs/Čačak 1.txt")).unwrap(), b"novo");
         assert_eq!(fs::read(new.join("docs/old.txt")).unwrap(), b"old");
         let before = fs::read(&a).unwrap();
-        assert!(rewrite(&root, &a, &v, &v, &[add.clone()], Change::Add).is_err());
+        assert!(rewrite(&root, &a, &v, &v, std::slice::from_ref(&add), Change::Add).is_err());
         assert!(rewrite(&root, &a, &new, &new.join("docs"), &[add], Change::Add).is_err());
         assert_eq!(before, fs::read(&a).unwrap());
         let updated = rewrite(

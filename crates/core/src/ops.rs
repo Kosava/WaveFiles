@@ -627,7 +627,39 @@ fn split(p: &Path) -> OpResult<&OsStr> {
         .ok_or_else(|| format!("{}: cannot copy this", p.display()))
 }
 
+// Publish new directory trees only after every child has been copied.
 fn copy_at(
+    sdir: &std::os::fd::OwnedFd,
+    sname: &OsStr,
+    ddir: &std::os::fd::OwnedFd,
+    dname: &OsStr,
+    shown_src: &Path,
+    shown_dst: &Path,
+    ctx: &mut Ctx,
+) -> OpResult<()> {
+    use std::os::fd::AsRawFd;
+    if is_dir_at(sdir, sname) != Some(true) {
+        return copy_entry(sdir, sname, ddir, dname, shown_src, shown_dst, ctx);
+    }
+    ctx.check()?;
+    let stage = tempfile::Builder::new()
+        .prefix(".wavefiles-copy-")
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(format!("/proc/self/fd/{}", ddir.as_raw_fd()))
+        .map_err(|e| err(shown_dst, e))?;
+    let dir = open_dir_at(ddir, split(stage.path())?, shown_dst)?;
+    let tree = OsStr::new("tree");
+    let result = copy_entry(sdir, sname, &dir, tree, shown_src, shown_dst, ctx)
+        .and_then(|_| ctx.check())
+        .and_then(|_| rename_noreplace_at(&dir, tree, ddir, dname).map_err(|e| err(shown_dst, e)));
+    if result.is_err() {
+        // Completed children may already have read-only permissions.
+        let _ = force_remove_at(&dir, tree, 0);
+    }
+    result
+}
+
+fn copy_entry(
     sdir: &std::os::fd::OwnedFd,
     sname: &OsStr,
     ddir: &std::os::fd::OwnedFd,
@@ -689,7 +721,7 @@ fn copy_at(
                 }
             }
             for n in names {
-                copy_at(
+                copy_entry(
                     &s,
                     &n,
                     &d,

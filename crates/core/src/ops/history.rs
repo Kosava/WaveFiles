@@ -36,7 +36,16 @@ impl Step {
     fn apply(&self, ctx: &mut Ctx) -> OpResult<()> {
         for (path, stamp) in &self.expected {
             ctx.check()?;
-            if Stamp::read(path)? != *stamp {
+            let current = Stamp::read(path)?;
+            // Only moving a name back can tolerate a ctime-only change.
+            // Removing a copy must still match every captured timestamp.
+            let valid = match self.action {
+                UndoRecord::MoveBack(_) | UndoRecord::RenameBack(_) => {
+                    stamp.same_after_rename(&current)
+                }
+                _ => current == *stamp,
+            };
+            if !valid {
                 return Err(crate::local_format!(
                     "Undo stopped: {} has changed.",
                     "Opoziv je zaustavljen zbog promene stavke „{}“.",

@@ -1,0 +1,695 @@
+// The Settings window (dialog kind 5): categories on the left, the chosen page on the right,
+// grouped rows with the setting's name and a short explanation on the left and its control on
+// the right (like Nemo / GNOME Files / Windows' newer settings). Nothing is applied until Save.
+import { Theme } from "theme.slint";
+import { UiState } from "state.slint";
+import { Icons, Icon } from "icons.slint";
+import { TextBox, DialogButton, Dropdown } from "widgets.slint";
+import { ScrollView, SpinBox, CheckBox } from "std-widgets.slint";
+
+export component Switch inherits Rectangle {
+    in property <string> label;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { if (root.enabled) { root.checked = !root.checked; } }
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.checked ? Theme.accent : Theme.border;
+    opacity: root.enabled ? 1 : 0.45;
+    animate background { duration: 120ms; }
+    Rectangle {
+        width: 16px;
+        height: 16px;
+        y: 3px;
+        x: root.checked ? root.width - 19px : 3px;
+        border-radius: 8px;
+        background: white;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; }
+    }
+}
+
+// A small button for inside a row (Add, Clear, Open …).
+component RowButton inherits Rectangle {
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    in property <string> label;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: max(64px, t.preferred-width + 24px);
+    height: 28px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.danger && ta.has-hover ? Theme.danger : Theme.border;
+    background: ta.has-hover && root.enabled ? Theme.hover : Theme.elevated;
+    opacity: root.enabled ? 1 : 0.5;
+    t := Text {
+        text: root.label;
+        color: root.danger ? Theme.danger : Theme.text;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One setting: name and explanation on the left, its control (the children) on the right.
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> last: false;
+    min-height: 50px;
+    hl := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 18px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                wrap: word-wrap;
+            }
+            if root.desc != "" : Text {
+                text: root.desc;
+                color: Theme.text-dim;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            @children
+        }
+    }
+    if !root.last : Rectangle {
+        x: 14px;
+        y: parent.height - 1px;
+        width: parent.width - 14px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// A titled box of rows.
+component Group inherits VerticalLayout {
+    in property <string> title;
+    spacing: 7px;
+    if root.title != "" : Text {
+        text: root.title;
+        color: Theme.text-dim;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+    }
+    Rectangle {
+        background: Theme.bg;
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout { @children }
+    }
+}
+
+component NavItem inherits Rectangle {
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    accessible-item-selected: root.active;
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 36px;
+    border-radius: 7px;
+    background: root.active ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+    if root.active : Rectangle {
+        x: 0px;
+        y: 9px;
+        width: 3px;
+        height: parent.height - 18px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    Icon {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        cmds: root.icon;
+        tint: root.active ? Theme.accent : Theme.text-dim;
+    }
+    Text {
+        x: 38px;
+        width: parent.width - 44px;
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: Theme.font-size;
+        font-weight: root.active ? 600 : 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+struct Page {
+    label: string,
+    icon: string,
+    sub: string,
+}
+
+export component SettingsCard inherits Rectangle {
+    property <[Page]> pages: [
+        { label: @tr("Appearance"), icon: Icons.palette, sub: @tr("Colours, icons, the sidebar and the tab bar") },
+        { label: @tr("Views"), icon: Icons.table, sub: @tr("How a new window starts, and how dates and sizes are written") },
+        { label: @tr("Behavior"), icon: Icons.pointer, sub: @tr("Deleting, dragging and dropping") },
+        { label: @tr("Gallery & thumbnails"), icon: Icons.picture, sub: @tr("Which folders the Gallery shows, and the small pictures in the views") },
+        { label: @tr("Programs"), icon: Icons.apps, sub: @tr("The terminal and the archive manager WaveFiles starts") },
+        { label: @tr("About"), icon: Icons.info, sub: @tr("Version, where the settings are kept, starting over") },
+        { label: @tr("Shortcuts"), icon: Icons.list, sub: @tr("Type a shortcut or clear the field to disable it") },
+    ];
+    property <int> page: UiState.settings-page;
+    property <length> control-w: 250px;
+    background: Theme.elevated;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 34px;
+    drop-shadow-color: #000000a8;
+    clip: true;
+    TouchArea { }   // clicks on the card's background must not reach the panes
+
+    HorizontalLayout {
+        // ── categories ──
+        Rectangle {
+            width: 208px;
+            background: Theme.panel;
+            border-top-left-radius: 10px;
+            border-bottom-left-radius: 10px;
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 18px;
+                spacing: 2px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-bottom: 14px;
+                    spacing: 8px;
+                    Icon { cmds: Icons.gear; tint: Theme.text; y: 2px; }
+                    Text {
+                        text: @tr("Settings");
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+                }
+                for p[i] in root.pages : NavItem {
+                    icon: p.icon;
+                    label: p.label;
+                    active: i == root.page;
+                    clicked => { UiState.settings-page = i; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    Text {
+                        text: "WaveFiles " + UiState.settings-version;
+                        color: Theme.text-dim;
+                        font-size: 11px;
+                    }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.border; }
+
+        // ── the page ──
+        VerticalLayout {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 20px;
+                padding-bottom: 12px;
+                spacing: 3px;
+                Text {
+                    text: root.pages[root.page].label;
+                    color: Theme.text;
+                    font-size: 19px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: root.pages[root.page].sub;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 4px;
+                    padding-bottom: 20px;
+                    spacing: 20px;
+                    alignment: start;
+
+                    // ── Appearance ──
+                    if root.page == 0 : Group {
+                        title: @tr("LOOK");
+                        Row {
+                            title: @tr("Language");
+                            Dropdown {
+                                field-name: @tr("Language");
+                                width: root.control-w;
+                                model: ["English", "Srpski (latinica)"];
+                                current-index <=> UiState.settings-language;
+                            }
+                        }
+                        Row {
+                            title: @tr("Interface scale (%)");
+                            desc: @tr("80–150 · Default 100");
+                            TextBox { field-name: @tr("Interface scale (%)"); width: 90px; text <=> UiState.settings-scale; cancelled => { UiState.dialog-cancel(); } }
+                        }
+                        Row {
+                            title: @tr("Theme");
+                            desc: @tr("Dark or light, or follow ~/.config/slintcommander/theme.conf");
+                            Dropdown { field-name: @tr("Theme"); width: root.control-w; model: UiState.settings-themes; current-index <=> UiState.settings-theme-index; }
+                        }
+                        Row {
+                            title: @tr("Icons");
+                            desc: @tr("The built-in line icons, or an installed icon theme");
+                            last: true;
+                            Dropdown { field-name: @tr("Icons"); width: root.control-w; model: UiState.settings-icon-themes; current-index <=> UiState.settings-icon-theme-index; }
+                        }
+                    }
+                    if root.page == 0 : Group {
+                        title: @tr("SIDEBAR");
+                        Row {
+                            title: @tr("Resize by dragging its edge");
+                            desc: @tr("The edge turns blue under the mouse; a double click on it goes back to the default width");
+                            Switch { label: @tr("Resize by dragging its edge"); checked <=> UiState.settings-sidebar-resizable; }
+                        }
+                        Row {
+                            title: @tr("Width");
+                            desc: @tr("In pixels, 150 – 480. Empty = 210");
+                            last: true;
+                            TextBox { field-name: @tr("Width");
+                                width: 90px;
+                                placeholder: "210";
+                                text <=> UiState.settings-sidebar-width;
+                                cancelled => { UiState.dialog-cancel(); }
+                            }
+                        }
+                    }
+                    if root.page == 0 : Group {
+                        title: @tr("TABS");
+                        Row {
+                            title: @tr("Hide the tab bar while a pane has one tab");
+                            desc: @tr("It comes back with the second tab");
+                            last: true;
+                            Switch { label: @tr("Hide the tab bar while a pane has one tab"); checked <=> UiState.settings-hide-single-tab; }
+                        }
+                    }
+
+                    // ── Views ──
+                    if root.page == 1 : Group {
+                        title: @tr("A NEW WINDOW");
+                        Row {
+                            title: @tr("Default view");
+                            desc: @tr("Details, list, icons or thumbnails");
+                            Dropdown { field-name: @tr("Default view"); width: root.control-w; model: UiState.settings-views; current-index <=> UiState.settings-view-index; }
+                        }
+                        Row {
+                            title: @tr("Start with two panes");
+                            desc: @tr("Use the toolbar to switch at any time");
+                            Switch { label: @tr("Start with two panes"); checked <=> UiState.settings-start-dual; }
+                        }
+                        Row {
+                            title: @tr("Show hidden files");
+                            desc: @tr("Names starting with a dot");
+                            Switch { label: @tr("Show hidden files"); checked <=> UiState.settings-show-hidden; }
+                        }
+                        Row {
+                            title: @tr("Reopen the tabs of the last session");
+                            desc: @tr("Otherwise every start begins in your home folder");
+                            last: true;
+                            Switch { label: @tr("Reopen the tabs of the last session"); checked <=> UiState.settings-restore-tabs; }
+                        }
+                    }
+                    if root.page == 1 : Group {
+                        title: @tr("DETAILS COLUMNS");
+                        Row {
+                            title: @tr("Name");
+                            desc: @tr("Always first. Narrow panes hide columns from the right.");
+                            RowButton { label: @tr("Reset columns"); clicked => { UiState.reset-columns(); } }
+                        }
+                        for col[i] in UiState.column-draft : Row {
+                            title: col.key == 1 ? @tr("Size") : col.key == 2 ? @tr("Modified")
+                                : col.key == 3 ? @tr("Type") : @tr("Permissions");
+                            last: i == 3;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                property <string> column-title: parent.title;
+                                CheckBox {
+                                    accessible-label: parent.column-title;
+                                    checked: col.shown;
+                                    toggled => { col.shown = self.checked; }
+                                }
+                                SpinBox {
+                                    accessible-label: parent.column-title + " (px)";
+                                    minimum: 64;
+                                    maximum: 320;
+                                    step-size: 8;
+                                    value: col.pixels;
+                                    edited(v) => { col.pixels = v; }
+                                }
+                                Text { text: "px"; color: Theme.text-dim; vertical-alignment: center; }
+                                RowButton { label: "↑"; enabled: i > 0; clicked => { UiState.move-column(i, -1); } }
+                                RowButton { label: "↓"; enabled: i < 3; clicked => { UiState.move-column(i, 1); } }
+                            }
+                        }
+                    }
+                    if root.page == 1 : Group {
+                        title: @tr("FORMATS");
+                        Row {
+                            title: @tr("Dates");
+                            desc: @tr("In the Modified column, Properties and everywhere else");
+                            Dropdown { field-name: @tr("Dates"); width: root.control-w; model: UiState.settings-date-formats; current-index <=> UiState.settings-date-index; }
+                        }
+                        Row {
+                            title: @tr("File sizes");
+                            desc: @tr("1 KiB = 1024 bytes, 1 kB = 1000 bytes");
+                            last: true;
+                            Dropdown { field-name: @tr("File sizes"); width: root.control-w; model: UiState.settings-size-units; current-index <=> UiState.settings-size-index; }
+                        }
+                    }
+
+                    // ── Behavior ──
+                    if root.page == 2 : Group {
+                        title: @tr("DELETING");
+                        Row {
+                            title: @tr("Ask before moving to the trash");
+                            desc: @tr("Delete moves to the trash at once otherwise. Shift+Delete always asks");
+                            last: true;
+                            Switch { label: @tr("Ask before moving to the trash"); checked <=> UiState.settings-confirm-trash; }
+                        }
+                    }
+                    if root.page == 2 : Group {
+                        title: @tr("DRAG AND DROP");
+                        Row {
+                            title: @tr("Ask “copy or move?” when dropping between panes");
+                            desc: @tr("Otherwise a drop moves at once; hold Ctrl while dropping to copy");
+                            last: true;
+                            Switch { label: @tr("Ask “copy or move?” when dropping between panes"); checked <=> UiState.settings-drop-ask; }
+                        }
+                    }
+
+                    // ── Gallery & thumbnails ──
+                    if root.page == 3 : Group {
+                        title: @tr("GALLERY FOLDERS");
+                        if UiState.settings-gallery-list.length == 0 : Row {
+                            title: @tr("Your Pictures folder");
+                            desc: @tr("Used while this list is empty");
+                        }
+                        for f[i] in UiState.settings-gallery-list : Row {
+                            title: f;
+                            RowButton {
+                                label: @tr("Remove");
+                                danger: true;
+                                clicked => { UiState.settings-gallery-remove(i); }
+                            }
+                        }
+                        Rectangle {
+                            height: 52px;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                TextBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: @tr("A folder, e.g.  ~/Phone/DCIM");
+                                    text <=> UiState.settings-gallery-new;
+                                    accepted(t) => { UiState.settings-gallery-add(t); }
+                                    cancelled => { UiState.dialog-cancel(); }
+                                }
+                                RowButton {
+                                    label: @tr("Add");
+                                    enabled: UiState.settings-gallery-new != "";
+                                    clicked => { UiState.settings-gallery-add(UiState.settings-gallery-new); }
+                                }
+                                RowButton {
+                                    label: @tr("Add the open folder");
+                                    clicked => { UiState.settings-gallery-add-current(); }
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 3 : Group {
+                        title: @tr("THUMBNAILS");
+                        Row {
+                            title: @tr("Tile width (px)");
+                            desc: @tr("80–224 · Default 112 · Ctrl + wheel");
+                            TextBox { field-name: @tr("Tile width (px)"); width: 90px; text <=> UiState.settings-tile; cancelled => { UiState.dialog-cancel(); } }
+                        }
+                        Row {
+                            title: @tr("Show images, videos and PDFs in Icons and Thumbnails");
+                            desc: @tr("Off: a plain file icon (faster on slow drives). The Gallery always shows pictures");
+                            Switch { label: @tr("Show images, videos and PDFs in Icons and Thumbnails"); checked <=> UiState.settings-thumbnails; }
+                        }
+                        Row {
+                            title: @tr("Largest picture to make a thumbnail of");
+                            desc: @tr("In MB. Empty = 64");
+                            TextBox { field-name: @tr("Largest picture to make a thumbnail of");
+                                width: 90px;
+                                placeholder: "64";
+                                text <=> UiState.settings-thumb-max;
+                                cancelled => { UiState.dialog-cancel(); }
+                            }
+                        }
+                        Row {
+                            title: @tr("Thumbnail cache");
+                            desc: UiState.settings-thumb-cache + @tr("  ·  512 MiB limit  ·  30 days");
+                            last: true;
+                            RowButton {
+                                label: @tr("Clear");
+                                clicked => { UiState.settings-clear-thumbs(); }
+                            }
+                        }
+                    }
+
+                    // ── Programs ──
+                    if root.page == 4 : Group {
+                        title: @tr("TERMINAL");
+                        Row {
+                            title: @tr("Terminal");
+                            desc: @tr("For “Open terminal here”");
+                            last: UiState.settings-terminal-index != UiState.settings-terminals.length - 1;
+                            Dropdown { field-name: @tr("Terminal"); width: root.control-w; model: UiState.settings-terminals; current-index <=> UiState.settings-terminal-index; }
+                        }
+                        if UiState.settings-terminal-index == UiState.settings-terminals.length - 1 : Row {
+                            title: @tr("Command");
+                            desc: @tr("{{dir}} becomes the folder");
+                            last: true;
+                            TextBox { field-name: @tr("Command");
+                                width: root.control-w;
+                                placeholder: "alacritty --working-directory {dir}";
+                                text <=> UiState.settings-terminal-custom;
+                                cancelled => { UiState.dialog-cancel(); }
+                            }
+                        }
+                    }
+                    if root.page == 4 : Group {
+                        title: @tr("ARCHIVES");
+                        Row {
+                            title: @tr("Archive manager");
+                            desc: @tr("For Compress and Extract; “built-in” works without a window");
+                            last: UiState.settings-archiver-index != UiState.settings-archivers.length - 1;
+                            Dropdown { field-name: @tr("Archive manager"); width: root.control-w; model: UiState.settings-archivers; current-index <=> UiState.settings-archiver-index; }
+                        }
+                        if UiState.settings-archiver-index == UiState.settings-archivers.length - 1 : Row {
+                            title: @tr("Compress command");
+                            desc: @tr("{{files}} = the selected files, {{dir}} = the folder");
+                            TextBox { field-name: @tr("Compress command");
+                                width: root.control-w;
+                                placeholder: "myarc pack {files}";
+                                text <=> UiState.settings-archiver-compress;
+                                cancelled => { UiState.dialog-cancel(); }
+                            }
+                        }
+                        if UiState.settings-archiver-index == UiState.settings-archivers.length - 1 : Row {
+                            title: @tr("Extract command");
+                            desc: @tr("{{archive}} = the file, {{dir}} = where to unpack");
+                            last: true;
+                            TextBox { field-name: @tr("Extract command");
+                                width: root.control-w;
+                                placeholder: "myarc unpack {archive} {dir}";
+                                text <=> UiState.settings-archiver-extract;
+                                cancelled => { UiState.dialog-cancel(); }
+                            }
+                        }
+                    }
+
+                    if root.page == 4 : Group {
+                        title: @tr("RIGHT-CLICK COMMANDS");
+                        Row {
+                            title: @tr("Name = program arguments");
+                            desc: @tr("%f = one selected item, %d = current folder");
+                        }
+                        for action[i] in UiState.settings-actions : Row {
+                            title: action;
+                            RowButton {
+                                label: @tr("Remove");
+                                danger: true;
+                                clicked => { UiState.settings-action-remove(i); }
+                            }
+                        }
+                        Rectangle {
+                            height: 52px;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                TextBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: "VLC = vlc %f";
+                                    text <=> UiState.settings-action-new;
+                                    accepted(t) => { UiState.settings-action-add(t); }
+                                    cancelled => { UiState.dialog-cancel(); }
+                                }
+                                RowButton {
+                                    label: @tr("Add");
+                                    enabled: UiState.settings-action-new != "";
+                                    clicked => { UiState.settings-action-add(UiState.settings-action-new); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 6 : Group {
+                        title: @tr("KEYBOARD SHORTCUTS");
+                        Row {
+                            title: @tr("Ctrl or Alt + letter, F1–F12");
+                            desc: @tr("Shift is optional. Example: Ctrl+Shift+E");
+                            RowButton {
+                                label: @tr("Reset shortcuts");
+                                clicked => { UiState.reset-keys(); }
+                            }
+                        }
+                        for name[i] in UiState.key-names : Row {
+                            title: name;
+                            desc: UiState.key-defaults[i];
+                            TextBox {
+                                width: 170px;
+                                field-name: name;
+                                text: UiState.key-draft[i];
+                                placeholder: @tr("Disabled");
+                                edited(t) => { UiState.key-draft[i] = t; UiState.key-error = ""; }
+                                cancelled => { UiState.dialog-cancel(); }
+                            }
+                        }
+                    }
+
+                    // ── About ──
+                    if root.page == 5 : Group {
+                        Rectangle {
+                            height: 96px;
+                            HorizontalLayout {
+                                padding: 18px;
+                                spacing: 16px;
+                                Rectangle {
+                                    width: 56px;
+                                    height: 56px;
+                                    Image { source: @image-url("app-icon.png"); image-fit: contain; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    Text {
+                                        text: "WaveFiles " + UiState.settings-version;
+                                        color: Theme.text;
+                                        font-size: 17px;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: @tr("A dual-pane file manager — Rust + Slint");
+                                        color: Theme.text-dim;
+                                        font-size: 12px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 5 : Group {
+                        title: @tr("FILES");
+                        Row {
+                            title: @tr("Settings folder");
+                            desc: UiState.settings-config-path;
+                            RowButton {
+                                label: @tr("Open");
+                                clicked => { UiState.settings-open-config(); }
+                            }
+                        }
+                        Row {
+                            title: @tr("Crash log");
+                            desc: UiState.settings-crash-path;
+                            last: true;
+                        }
+                    }
+                    if root.page == 5 : Group {
+                        title: @tr("START OVER");
+                        Row {
+                            title: @tr("Reset every setting to its default");
+                            desc: @tr("Fills this window with the defaults; nothing changes until you press Save");
+                            last: true;
+                            RowButton {
+                                label: @tr("Reset…");
+                                danger: true;
+                                clicked => { UiState.settings-reset(); }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: UiState.key-error != "" ? UiState.key-error : @tr("Changes apply when you press Save");
+                    color: UiState.key-error != "" ? Theme.danger : Theme.text-dim;
+                    wrap: word-wrap;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                DialogButton { label: @tr("Cancel"); clicked => { UiState.dialog-cancel(); } }
+                DialogButton { label: @tr("Save"); primary: true; clicked => { UiState.dialog-accept(); } }
+            }
+        }
+    }
+}

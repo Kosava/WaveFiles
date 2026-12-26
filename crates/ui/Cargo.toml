@@ -1,0 +1,25 @@
+[package]
+name = "slintcommander"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+fm-core = { path = "../core" }
+slint = { version = "1", features = ["raw-window-handle-06","unstable-winit-030"] }
+raw-window-handle = "0.6"
+x11rb = { version = "0.13", features = ["shape"] }
+notify = "8"
+directories = "6"
+wl-clipboard-rs = "0.9"
+arboard = "3"
+percent-encoding = "2"
+
+[build-dependencies]
+cc = "1"
+slint-build = "1"
+
+[dev-dependencies]
+tempfile = "3"
+i-slint-backend-testing = "=1.19.0"

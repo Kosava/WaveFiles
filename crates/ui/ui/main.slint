@@ -1,0 +1,141 @@
+import { FileViewer } from "viewer.slint";
+export { FileViewer }
+import { Theme } from "theme.slint";
+import { UiState } from "state.slint";
+import { DetailColumn, FileRow, GridRow, TabInfo, Crumb, PaneMeta, PlaceItem, Band, RenameRow, PropsView, UsageRow, PropRow } from "types.slint";
+import { Toolbar } from "toolbar.slint";
+import { Sidebar } from "sidebar.slint";
+import { PaneView } from "pane.slint";
+import { PreviewDrawer } from "preview.slint";
+import { StatusBar, TransferQueue, Shelf } from "statusbar.slint";
+import { DialogLayer } from "dialog.slint";
+import { Palette } from "std-widgets.slint";
+
+export { Palette, Theme, UiState, DetailColumn, FileRow, GridRow, TabInfo, Crumb, PaneMeta, PlaceItem, Band, RenameRow, PropsView, UsageRow, PropRow }
+
+export component MainWindow inherits Window {
+    in property <int> external-hover: 0;
+    public pure function drop-edge(p:int, edge:int) -> float {
+        if UiState.dialog-kind != 0 {return 0;}
+        if edge == 0 {return p == 0 ? left-pane.drop-x0 : right-pane.drop-x0;}
+        if edge == 1 {return p == 0 ? left-pane.drop-y0 : right-pane.drop-y0;}
+        if edge == 2 {
+            return min(p == 0 ? left-pane.drop-x1 : right-pane.drop-x1,root.width / 1px - (UiState.preview-open ? 440 : 0));
+        }
+        return p == 0 ? left-pane.drop-y1 : right-pane.drop-y1;
+    }
+    title: "WaveFiles";
+    icon: @image-url("app-icon.png");
+    preferred-width: 1320px;
+    preferred-height: 800px;
+    min-width: 760px;
+    min-height: 420px;
+    background: Theme.bg;
+    no-frame: UiState.frameless;
+    default-font-size: Theme.font-size;
+    forward-focus: main-scope;
+
+    public function focus-main() { main-scope.focus(); }
+    public function focus-filter() { toolbar.focus-filter(); }
+    public function focus-filter-end() { toolbar.focus-filter-end(); }
+    // text to the system clipboard through the window itself (works on X11 and Wayland with
+    // no extra program; lasts while WaveFiles runs, or until a clipboard manager takes it)
+    public function copy-text(t: string) {
+        clip-helper.text = t;
+        clip-helper.select-all();
+        clip-helper.copy();
+        clip-helper.clear-selection();
+    }
+    clip-helper := TextInput {
+        x: -10px;
+        y: -10px;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        read-only: true;
+    }
+
+    main-scope := FocusScope {
+        property <int> pane: UiState.active-pane;
+        property <int> cursor-index: UiState.panes[self.pane].cursor-row;
+        property <int> count: UiState.rows[self.pane].length;
+        property <FileRow> current: UiState.rows[self.pane][self.cursor-index];
+        accessible-role: main;
+        accessible-live-region: polite;
+        accessible-label: UiState.dialog-kind != 0 ? "" : (self.pane == 0 ? @tr("Left, ") : @tr("Right, "))
+            + (self.cursor-index >= 0 && self.cursor-index < self.count ? self.current.name
+               + (self.current.is-dir ? @tr(", folder") : ", " + self.current.size)
+               + (self.current.selected ? @tr(", selected") : "") + ", " + (self.cursor-index + 1) + @tr(" of ") + self.count
+               : UiState.panes[self.pane].path);
+        key-pressed(e) => {
+            if (UiState.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt)) {
+                accept
+            } else {
+                reject
+            }
+        }
+
+        VerticalLayout {
+            toolbar := Toolbar { }
+            HorizontalLayout {
+                if UiState.sidebar : Sidebar { }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 2px;
+                        // Hidden pane keeps its state (scroll, selection) — it is only collapsed.
+                        left-pane := PaneView {
+                            external-hover: root.external-hover == 1;
+                            index: 0;
+                            visible: UiState.dual || UiState.active-pane == 0;
+                            horizontal-stretch: (UiState.dual || UiState.active-pane == 0) ? 1 : 0;
+                            min-width: (UiState.dual || UiState.active-pane == 0) ? 260px : 0px;
+                            max-width: (UiState.dual || UiState.active-pane == 0) ? 100000px : 0px;
+                        }
+                        right-pane := PaneView {
+                            external-hover: root.external-hover == 2;
+                            index: 1;
+                            visible: UiState.dual || UiState.active-pane == 1;
+                            horizontal-stretch: (UiState.dual || UiState.active-pane == 1) ? 1 : 0;
+                            min-width: (UiState.dual || UiState.active-pane == 1) ? 260px : 0px;
+                            max-width: (UiState.dual || UiState.active-pane == 1) ? 100000px : 0px;
+                        }
+                    }
+                    if UiState.preview-open : PreviewDrawer {
+                        x: parent.width - self.width;
+                        y: 0px;
+                        height: parent.height;
+                    }
+                }
+            }
+            if UiState.shelf.length > 0 : Shelf { }
+            if UiState.queued.length > 0 : TransferQueue { }
+            StatusBar { }
+        }
+    }
+
+    // "you are holding something": a hint pill while a drag is in flight (not clickable)
+    if UiState.dragging : Rectangle {
+        width: pill.preferred-width + 28px;
+        height: 30px;
+        x: (root.width - self.width) / 2;
+        y: root.height - 62px;
+        background: Theme.accent;
+        border-radius: 15px;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000080;
+        pill := Text {
+            x: 14px;
+            y: (parent.height - self.height) / 2;
+            text: "⧉  " + UiState.drag-label + @tr("  —  drop on a folder, tab, pane or place  ·  Ctrl = copy");
+            color: white;
+            font-size: 12px;
+            font-weight: 600;
+        }
+    }
+
+    if UiState.dialog-kind != 0 : DialogLayer {
+        width: root.width;
+        height: root.height;
+    }
+}

@@ -1,0 +1,264 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { UiState } from "state.slint";
+import { Icons, Icon } from "icons.slint";
+import { IconButton } from "widgets.slint";
+
+// kinds: 0 home · 1 folder · 2 root · 3 mounted drive · 4 unmounted drive · 5 phone/camera · 6 network · 7 applications · 8 file · 9 trash
+component PlaceRow inherits Rectangle {
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.path + " " + root.free-text;
+    accessible-action-default => { ta.clicked(); }
+    in property <string> label;
+    in property <string> path;
+    in property <int> kind;
+    in property <string> free-text;
+    in property <float> usage;
+    in property <string> device;
+    in property <bool> ejectable;
+    in property <string> eject-tip;
+    in property <string> server;
+    in property <bool> new-server;
+    in property <bool> bookmark: false;   // a row of the Bookmarks group
+    property <bool> current: root.path != "" && UiState.active-path == root.path;
+    // not mounted yet: a click mounts instead of navigating
+    property <bool> needs-mount: root.kind == 4 || (root.kind == 5 && root.path == "");
+    height: (root.kind == 3 || root.free-text != "") ? 40px : 28px;
+    background: root.current ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+    border-radius: 4px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 8px;
+        Rectangle {
+            width: 16px;
+            Icon {
+                cmds: Icons.place(root.kind);
+                tint: root.current ? Theme.accent : Theme.text-dim;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: root.label;
+                color: root.needs-mount ? Theme.text-dim : Theme.text;
+                font-size: Theme.font-size;
+                overflow: elide;
+            }
+            if root.kind == 3 : VerticalLayout {
+                spacing: 2px;
+                Rectangle {
+                    height: 4px;
+                    background: Theme.border;
+                    border-radius: 2px;
+                    // used space fills from the left (without x it would sit in the middle)
+                    Rectangle {
+                        x: 0px;
+                        width: max(parent.height, parent.width * clamp(root.usage, 0, 1));
+                        background: root.usage > 0.9 ? Theme.danger : Theme.accent;
+                        border-radius: 2px;
+                    }
+                }
+                Text { text: root.free-text; color: Theme.text-dim; font-size: 10px; overflow: elide; }
+            }
+            if root.kind != 3 && root.free-text != "" : Text {
+                text: root.free-text;
+                color: Theme.text-dim;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+        if root.ejectable : Rectangle {
+            width: 22px;
+        }
+    }
+    if row-drop.has-drag : Rectangle {
+        border-width: 2px;
+        border-radius: 4px;
+        border-color: Theme.accent;
+        background: Theme.selection;
+    }
+    row-drop := DropArea {
+        // only mounted places take files; the rest falls through to the group's own DropArea
+        // folders dragged over a bookmark only make a new shortcut (the group's DropArea below
+        // takes them); files can still be dropped *into* the bookmarked folder
+        can-drop(ev) => {
+            UiState.drop-pane = -1;
+            (root.path != "" && (root.kind < 6 || root.kind == 9) && !(root.bookmark && UiState.drag-dirs)) ? ev.proposed-action : DragAction.none
+        }
+        dropped(ev) => {
+            UiState.drop-on-place(root.path, ev.proposed-action == DragAction.copy ? 1 : 2);
+            return ev.proposed-action;
+        }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if (root.server == "" && !root.new-server && e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                UiState.place-context(root.path, root.device, root.kind,
+                    self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        clicked => {
+            if (root.new-server) {
+                UiState.new-server();
+            } else if (root.server != "") {
+                UiState.open-server(root.server);
+            } else if (root.needs-mount) {
+                UiState.place-mount(root.device);
+            } else {
+                UiState.place-clicked(root.path);
+            }
+        }
+    }
+    if root.ejectable : IconButton {
+        x: parent.width - 28px;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        icon: root.server != "" ? Icons.close : Icons.eject;
+        tip: root.eject-tip;
+        clicked => {
+            if root.server != "" { UiState.remove-server(root.server); }
+            else { UiState.place-eject(root.device, root.path); }
+        }
+    }
+}
+
+// A titled, bordered group of rows.
+component Group inherits Rectangle {
+    in property <string> title;
+    // the Bookmarks group takes folders dropped anywhere on it (not just on a row)
+    in property <bool> takes-folders: false;
+    height: vl.preferred-height;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: 6px;
+    property <bool> hovering-drag: false;
+    if root.takes-folders && root.hovering-drag : Rectangle {
+        border-width: 2px;
+        border-radius: 6px;
+        border-color: Theme.accent;
+        background: Theme.selection;
+    }
+    if root.takes-folders : grp-drop := DropArea {
+        changed has-drag => { root.hovering-drag = self.has-drag; }
+        can-drop(ev) => { UiState.drop-pane = -1; ev.proposed-action }
+        dropped(ev) => {
+            UiState.drop-on-place("", 2);
+            return ev.proposed-action;
+        }
+    }
+    vl := VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+        HorizontalLayout {
+            padding-left: 6px;
+            height: 22px;
+            Text {
+                text: root.title;
+                color: Theme.text-dim;
+                font-size: 10px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        @children
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    width: UiState.sidebar-width;
+    background: Theme.panel;
+    // the edge: a thin line that turns into a blue bar under the mouse and while dragging
+    property <bool> edge-hot: UiState.sidebar-resizable && (edge.has-hover || edge.pressed);
+    Rectangle {
+        x: parent.width - (root.edge-hot ? 3px : 1px);
+        width: root.edge-hot ? 3px : 1px;
+        background: root.edge-hot ? Theme.accent : Theme.border;
+        animate background, width, x { duration: 120ms; }
+    }
+    // right click / drop on the free space of the sidebar
+    TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                UiState.place-context("", "", -1,
+                    self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    ScrollView {
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+            Group {
+                title: @tr("PLACES");
+                for p in UiState.places : PlaceRow {
+                    label: p.label; path: p.path; kind: p.kind; free-text: p.free-text;
+                    usage: p.usage; device: p.device; ejectable: p.ejectable; eject-tip: p.eject-tip;
+                }
+            }
+            if UiState.devices.length > 0 : Group {
+                title: @tr("DEVICES");
+                for p in UiState.devices : PlaceRow {
+                    label: p.label; path: p.path; kind: p.kind; free-text: p.free-text;
+                    usage: p.usage; device: p.device; ejectable: p.ejectable; eject-tip: p.eject-tip;
+                }
+            }
+            Group {
+                title: @tr("REMOTE");
+                PlaceRow { label: @tr("Connect to server…"); kind: 6; new-server: true; }
+                for uri in UiState.servers : PlaceRow {
+                    kind: 6;
+                    label: uri;
+                    server: uri;
+                    ejectable: true;
+                    eject-tip: @tr("Remove saved address");
+                }
+                for p in UiState.remotes : PlaceRow {
+                    label: p.label; path: p.path; kind: p.kind; free-text: p.free-text;
+                    usage: p.usage; device: p.device; ejectable: p.ejectable; eject-tip: p.eject-tip;
+                }
+            }
+            Group {
+                title: @tr("BOOKMARKS");
+                takes-folders: true;
+                for p in UiState.bookmarks : PlaceRow {
+                    bookmark: true;
+                    label: p.label; path: p.path; kind: p.kind; free-text: p.free-text;
+                    usage: p.usage; device: p.device; ejectable: p.ejectable; eject-tip: p.eject-tip;
+                }
+                if UiState.bookmarks.length == 0 : HorizontalLayout {
+                    padding: 6px;
+                    Text {
+                        text: @tr("Drop folders or files here, or right click → Add to Places");
+                        color: Theme.text-dim;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+    edge := TouchArea {
+        x: parent.width - 6px;
+        width: 6px;
+        enabled: UiState.sidebar-resizable;
+        mouse-cursor: UiState.sidebar-resizable ? MouseCursor.col-resize : MouseCursor.default;
+        moved => {
+            if (self.pressed) {
+                // the handle moves with the edge, so the offset from the grab point is the change
+                UiState.sidebar-width = clamp(UiState.sidebar-width + self.mouse-x - self.pressed-x, 150px, 480px);
+            }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                UiState.sidebar-resized(UiState.sidebar-width / 1px);
+            }
+        }
+        double-clicked => { UiState.sidebar-resized(-1); }
+    }
+}

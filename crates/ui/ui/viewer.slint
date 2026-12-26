@@ -1,0 +1,75 @@
+import { Button, LineEdit, TextEdit, Palette } from "std-widgets.slint";
+
+export component FileViewer inherits Window {
+    in property <string> filename;
+    in property <bool> sr;
+    in property <string> status;
+    in property <string> content;
+    in property <image> picture;
+    in property <bool> showing-image;
+    in property <bool> hex;
+    in property <bool> back;
+    in property <bool> more;
+    callback action(string, string);
+    callback close-viewer();
+    title: root.filename + " — WaveFiles";
+    icon: @image-url("app-icon.png");
+    preferred-width: 920px;
+    preferred-height: 720px;
+    min-width: 720px;
+    min-height: 340px;
+    background: Palette.background;
+    forward-focus: keys;
+    public function reset-page(n: int) {
+        page.content-y = 0px;
+        page.content-x = 0px;
+        page.set-selection-offsets(0, n);
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.close-viewer(); return accept; }
+            if e.modifiers.control && e.text == "f" { query.focus(); return accept; }
+            if e.text == Key.PageDown && root.more { root.action("next",""); return accept; }
+            if e.text == Key.PageUp && root.back { root.action("prev",""); return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 6px;
+                Button { text: root.sr ? "Tekst" : "Text"; clicked => { root.action("text",""); } }
+                Button { text: "HEX"; clicked => { root.action("hex",""); } }
+                Button { text: root.sr ? "Slika" : "Image"; clicked => { root.action("image",""); } }
+                query := LineEdit {
+                    placeholder-text: root.sr ? "Traži tekst…" : "Find text…";
+                    horizontal-stretch: 1;
+                    accepted => { if self.text != "" { root.action("find", self.text); } }
+                }
+                Button { text: root.sr ? "Nađi sledeće" : "Find next"; enabled: query.text != ""; clicked => { root.action("find",query.text); } }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                page := TextEdit {
+                    visible: !root.showing-image;
+                    read-only: true;
+                    font-family: "monospace";
+                    font-size: 14px;
+                    wrap: root.hex ? no-wrap : char-wrap;
+                    text: root.content;
+                }
+                if root.showing-image: Image { source: root.picture; image-fit: contain; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Button { text: "|◀"; enabled: root.back; clicked => { root.action("first",""); } }
+                Button { text: "◀"; enabled: root.back; clicked => { root.action("prev",""); } }
+                Text { text: root.status; color: Palette.foreground; vertical-alignment: center;
+                       horizontal-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Button { text: "▶"; enabled: root.more; clicked => { root.action("next",""); } }
+                Button { text: "▶|"; enabled: root.more; clicked => { root.action("last",""); } }
+                Button { text: root.sr ? "Zatvori" : "Close"; clicked => { root.close-viewer(); } }
+            }
+        }
+    }
+}

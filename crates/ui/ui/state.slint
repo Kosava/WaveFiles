@@ -1,0 +1,257 @@
+import { DetailColumn, PaneMeta, FileRow, GridRow, PlaceItem, Band, RenameRow, PropsView } from "types.slint";
+
+// Everything the Rust side pushes into the UI (`in`) and every event the UI
+// raises back (`callback`). The UI holds no logic of its own.
+export global UiState {
+    in property <[DetailColumn]> columns;
+    in-out property <[DetailColumn]> column-draft;
+    callback move-column(int, int);
+    callback reset-columns();
+    // ── layout ──
+    in property <bool> dual: true;
+    in property <bool> sidebar: true;
+    // the sidebar's width; its edge can be dragged unless Settings turned that off
+    in-out property <length> sidebar-width: 210px;
+    in property <bool> sidebar-resizable: true;
+    // drag of the edge finished (px), or a double click asked for the default (-1)
+    callback sidebar-resized(float);
+    in property <bool> frameless: false;
+    in property <bool> show-hidden: false;
+    in property <int> view-mode: 0;
+    in-out property <int> active-pane: 0;
+
+    // ── data ──
+    in property <[PaneMeta]> panes;
+    in property <[[FileRow]]> rows;     // [pane][row]  (lazy model, 100k+ rows fine)
+    in property <[[GridRow]]> grid;     // [pane][grid row]
+    in property <[PlaceItem]> places;
+    in property <[PlaceItem]> devices;
+    in property <[PlaceItem]> remotes;
+    in property <[string]> servers;
+    in property <bool> find-dialog;
+    in-out property <bool> index-home;
+    in-out property <bool> rebuild-index;
+    in property <bool> server-dialog;
+    in-out property <bool> remember-server;
+    callback open-server(string);
+    callback remove-server(string);
+    callback new-server();
+    in property <bool> dragging;
+    in property <bool> drag-dirs;     // everything being dragged is a folder
+    // where the drag in flight is hovering (set by every DropArea): used for the badge / highlight
+    in-out property <int> drop-pane: -1;
+    in-out property <length> drop-x;
+    in-out property <length> drop-y;
+    in-out property <bool> drop-copy;
+    in-out property <bool> drop-folder;
+    // rubber band being drawn (relative to the list area of band-pane)
+    in-out property <bool> band-active;
+    in-out property <int> band-pane: 0;
+    in-out property <length> band-x0;
+    in-out property <length> band-y0;
+    in-out property <length> band-x1;
+    in-out property <length> band-y1;
+    callback band-select(Band);
+    callback find-files();
+    callback row-middle(int, int);   // middle click: a folder opens in a new tab in the background
+    in property <string> drag-label;
+    in property <[PlaceItem]> bookmarks;
+    in property <string> active-path;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <bool> can-up;
+
+    // ── toolbar ──
+    in-out property <string> filter-text;
+    in-out property <string> path-edit-text;
+    // address-bar completion: sub-folder names that continue the typed path
+    in property <[string]> completions;
+    in-out property <int> comp-index: -1;
+    in property <int> path-caret-tick: 0;        // bumped when Rust rewrote the text: caret goes to the end
+    callback path-edited(string);
+    callback path-key(string);                   // Tab / Up / Down while editing the path
+    callback completion-picked(int);
+
+    // ── status bar ──
+    in property <string> status-left;
+    in property <string> status-msg;
+    in property <string> status-disk;
+    in property <bool> job-active;
+    in property <float> job-progress;
+    in property <string> job-label;
+
+    // ── preview drawer ──
+    in property <bool> preview-open;
+    in property <string> preview-title;
+    in property <string> preview-info;
+    in property <string> preview-text;
+    in property <bool> preview-has-image;
+    in property <image> preview-image;
+
+    // ── modal dialog: 0 none, 1 text input, 2 confirm, 3 list, 4 context menu, 5 settings ──
+    in property <int> dialog-kind;
+    out property <string> dialog-announcement: (dialog-kind == 4 ? @tr("Context menu") : dialog-title + " " + dialog-message)
+        + ((dialog-kind == 3 || dialog-kind == 4 || dialog-kind == 11) && dialog-index >= 0 && dialog-index < dialog-items.length ? ", " + dialog-items[dialog-index] : "");
+    in property <string> dialog-title;
+    in property <string> dialog-message;
+    in property <string> dialog-ok-label: @tr("OK");
+    in-out property <string> dialog-value;
+    // Properties of one file: "Opens with" (empty list = not shown)
+    in property <[string]> props-apps;
+    in-out property <int> props-app-index;
+    in property <string> props-kind;      // e.g. "PDF document (application/pdf)"
+    callback props-apply();
+    // the Properties window (dialog kind 8): its content, the open tab, and what it can change
+    in property <PropsView> props;
+    in property <string> checksum;
+    in property <string> checksum-error;
+    in property <bool> hashing;
+    callback props-hash();
+    callback copy-checksum();
+    in-out property <int> props-tab;
+    callback props-access(int, int);   // class (0 owner, 1 group, 2 others), level
+    callback props-exec(bool);
+    callback props-open-location();
+    // multi-rename (dialog kind 7)
+    in-out property <string> br-pattern;
+    in-out property <string> br-find;
+    in-out property <string> br-replace;
+    in-out property <string> br-start;
+    in-out property <string> br-digits;
+    in property <[RenameRow]> br-preview;
+    in property <string> br-error;
+    callback br-changed();
+    in property <int> dialog-select-to: -1;   // text dialog: preselect only this many bytes (rename: name without extension)
+    in property <[string]> dialog-items;      // kind 3: pick one (Open with…)
+    in-out property <int> dialog-index;
+    // kind 4 = context menu popup at (menu-x, menu-y); a negative x/y = centred
+    in property <length> menu-x: -1px;
+    in property <length> menu-y: -1px;
+    // kind 5 = settings
+    in property <[string]> settings-terminals;
+    in-out property <int> settings-terminal-index;
+    in-out property <string> settings-terminal-custom;
+    in property <[string]> settings-archivers;
+    in-out property <int> settings-archiver-index;
+    in-out property <string> settings-archiver-compress;
+    in-out property <string> settings-archiver-extract;
+    in property <[string]> settings-themes;
+    in-out property <int> settings-theme-index;
+    in property <[string]> settings-icon-themes;
+    in-out property <int> settings-icon-theme-index;
+    in property <[string]> settings-views;
+    in-out property <int> settings-view-index;
+    in-out property <int> settings-language;
+    in-out property <bool> settings-start-dual;
+    in-out property <bool> settings-restore-tabs;
+    in-out property <bool> settings-show-hidden;
+    in-out property <bool> settings-drop-ask;
+    in-out property <int> settings-page;
+    in property <[string]> settings-date-formats;
+    in-out property <int> settings-date-index;
+    in property <[string]> settings-size-units;
+    in-out property <int> settings-size-index;
+    in-out property <bool> settings-confirm-trash;
+    in-out property <bool> settings-thumbnails;
+    in-out property <string> settings-thumb-max;
+    in property <string> settings-thumb-cache;
+    in-out property <bool> settings-hide-single-tab;
+    in property <[string]> settings-actions;
+    in-out property <string> settings-action-new;
+    callback settings-action-add(string);
+    callback settings-action-remove(int);
+    in property <[string]> settings-gallery-list;
+    in-out property <string> settings-gallery-new;
+    in property <string> settings-version;
+    in property <string> settings-config-path;
+    in property <string> settings-crash-path;
+    callback settings-gallery-add(string);
+    callback settings-gallery-add-current();
+    callback settings-gallery-remove(int);
+    callback settings-clear-thumbs();
+    callback settings-reset();
+    callback settings-open-config();
+    // live (not only while the dialog is open): no tab bar while a pane has one tab
+    in property <bool> hide-single-tab;
+    in-out property <bool> settings-sidebar-resizable;
+    in-out property <string> settings-sidebar-width;
+
+    // ── events ──
+    callback key(string, bool, bool, bool) -> bool;   // text, ctrl, shift, alt
+    callback pane-activated(int);
+    callback access-open(int,int);
+    callback row-pressed(int, int, bool, bool);       // pane, row, ctrl, shift
+    callback group-clicked(int, int, bool, bool);
+    callback grid-width(int, float);                  // pane, px for tiles (Gallery layout)     // pane, header row, on the arrow (collapse), ctrl
+    callback tab-clicked(int, int);
+    callback tab-closed(int, int);
+    callback tab-new(int);
+    callback crumb-clicked(int, int);
+    // the › after crumb i: menu of its subfolders at window (x, y)
+    callback crumb-menu(int, int, float, float);
+    callback path-edit-start(int);
+    callback path-submitted(int, string);
+    callback path-edit-cancel();
+    callback sort-clicked(int, int);
+    in-out property <float> tile-width: 112;
+    in-out property <string> settings-scale;
+    in-out property <string> settings-tile;
+    callback grid-zoom(float);
+    callback grid-columns(int, int);
+    // the grid of a pane scrolled: pane, top (px), visible height (px)
+    callback grid-scrolled(int, float, float);
+    callback nav-back();
+    callback nav-forward();
+    callback nav-up();
+    callback toggle-dual();
+    callback toggle-sidebar();
+    callback toggle-view();
+    callback set-view(int);                           // 0 details, 1 thumbnails, 2 icons, 3 compact list
+    callback toggle-hidden();
+    callback filter-edited(string);
+    callback filter-accepted();
+    callback filter-cancelled();
+    callback filter-focus(bool);
+    callback place-clicked(string);
+    callback place-context(string, string, int, length, length); // path, device, kind (-1 = empty space), x, y
+    callback drop-on-place(string, int);         // path ("" = bookmark it), action
+    callback place-mount(string);                // device: mount it, then open it
+    callback place-eject(string, string);        // device, current mount path
+    // drag & drop (action: 1 = copy, 2 = move; the sources are whatever the drag started on)
+    in property <data-transfer> drag-data;       // file paths of the selection, set on press
+    callback drag-started(int);                  // source pane
+    callback drag-ended();
+    callback drop-on-pane(int, int);             // target pane, action
+    callback drop-on-folder(int, int, int);      // target pane, row of the folder, action
+    callback drop-on-tab(int, int, int);         // target pane, tab index, action
+    callback row-context(int, int, length, length);   // pane, row, window x, window y
+    callback area-context(int, length, length);       // right click on empty list space
+    callback open-settings();
+    callback area-clicked(int, bool);                 // left click on empty list space (pane, ctrl)
+    in property <[string]> shelf;
+    callback shelf-add();
+    callback shelf-copy();
+    callback shelf-remove(int);
+    callback shelf-clear();
+    in property <[string]> queued;
+    in property <bool> job-pausable;
+    in property <bool> job-paused;
+    callback job-pause();
+    callback queue-cancel(int);
+    callback job-cancel();
+    callback preview-close();
+    in property <[string]> live-keys;
+    in property <[string]> key-names;
+    in property <[string]> key-defaults;
+    in-out property <[string]> key-draft;
+    in-out property <string> key-error;
+    callback reset-keys();
+    public pure function key-tip(label:string, index:int, original:string) -> string {
+        if (index >= UiState.live-keys.length) { return original; }
+        return label + (UiState.live-keys[index] == "" ? "" : "  (" + UiState.live-keys[index] + ")");
+    }
+    callback open-palette();
+    callback palette-filter(string);
+    callback dialog-accept();
+    callback dialog-cancel();
+}

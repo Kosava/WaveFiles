@@ -1,0 +1,8 @@
+target/
+*.tmp
+/src/
+/pkg/
+*.pkg.tar.*
+*.src.tar.*
+*.log
+.env

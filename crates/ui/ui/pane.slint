@@ -1,0 +1,1292 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { UiState } from "state.slint";
+import { FileRow, TabInfo, PaneMeta, Band, Crumb } from "types.slint";
+import { Icons, Icon, FileIcon } from "icons.slint";
+import { TextBox } from "widgets.slint";
+
+// ───────────────────────── tab strip (under the address bar) ─────────────────────────
+
+component TabItem inherits Rectangle {
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.tab.title;
+    accessible-item-selected: root.tab.active;
+    accessible-action-default => { UiState.tab-clicked(root.pane, root.idx); }
+    in property <TabInfo> tab;
+    in property <int> pane;
+    in property <int> idx;
+    in property <bool> pane-active;
+    min-width: 90px;
+    preferred-width: 180px;
+    max-width: 230px;
+    // the active tab has the colour of the list under it, so the two read as one sheet
+    background: root.tab.active ? Theme.bg : (ta.has-hover ? Theme.hover : transparent);
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+
+    if tab-drop.has-drag : Rectangle {
+        border-width: 2px;
+        border-radius: 7px;
+        border-color: Theme.accent;
+    }
+    tab-drop := DropArea {
+        can-drop(ev) => { UiState.drop-pane = -1; ev.proposed-action }
+        dropped(ev) => {
+            UiState.drop-on-tab(root.pane, root.idx, ev.proposed-action == DragAction.copy ? 1 : 2);
+            return ev.proposed-action;
+        }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                if (e.button == PointerEventButton.middle) {
+                    UiState.tab-closed(root.pane, root.idx);
+                } else if (e.button == PointerEventButton.left) {
+                    UiState.tab-clicked(root.pane, root.idx);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 5px;
+        spacing: 6px;
+        Rectangle {
+            width: 14px;
+            Icon {
+                // a folder, or the place's own icon (Home, Trash, Gallery, a drive…)
+                cmds: Icons.place(root.tab.icon);
+                tint: root.tab.icon >= 0 ? (root.tab.active ? Theme.text : Theme.text-dim)
+                    : (root.tab.active ? Theme.folder : Theme.text-dim);
+                filled: root.tab.active && root.tab.icon < 0;
+                width: 14px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                stroke: 1.2px;
+            }
+        }
+        Text {
+            text: root.tab.title;
+            color: root.tab.active ? Theme.text : Theme.text-dim;
+            font-size: Theme.font-size;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Rectangle {
+            width: 22px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                background: cta.has-hover ? Theme.hover : transparent;
+                // the close button shows on the active tab and under the mouse
+                opacity: root.tab.active || ta.has-hover || cta.has-hover ? 1 : 0;
+                Icon {
+                    cmds: Icons.close;
+                    stroke: 1.2px;
+                    x: 3px;
+                    y: 3px;
+                    width: 12px;
+                    height: 12px;
+                }
+                cta := TouchArea { clicked => { UiState.tab-closed(root.pane, root.idx); } }
+            }
+        }
+    }
+    // the accent line of the active pane's active tab
+    if root.tab.active && root.pane-active : Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        y: 0px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+}
+
+component TabBar inherits Rectangle {
+    accessible-role: tab-list;
+    in property <int> pane;
+    in property <PaneMeta> meta;
+    in property <bool> pane-active;
+    height: 34px;
+    background: Theme.panel;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-top: 4px;
+        spacing: 2px;
+        for tab[i] in root.meta.tabs : TabItem {
+            tab: tab;
+            pane: root.pane;
+            idx: i;
+            pane-active: root.pane-active;
+        }
+        Rectangle {
+            width: 30px;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 6px;
+                background: nta.has-hover ? Theme.hover : transparent;
+                Icon {
+                    cmds: Icons.plus;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                nta := TouchArea { clicked => { UiState.tab-new(root.pane); } }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+// ───────────────────────── address bar: clickable path, editable on a click beside it ─────────────────────────
+
+component CrumbItem inherits Rectangle {
+    in property <Crumb> crumb;
+    in property <bool> last;
+    callback clicked();
+    // the › after a folder: its subfolders, as a menu under it
+    callback chevron(length, length);
+    width: hl.preferred-width;
+    hl := HorizontalLayout {
+        Rectangle {
+            border-radius: 5px;
+            background: lta.pressed ? Theme.selection : (lta.has-hover ? Theme.hover : transparent);
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                spacing: 6px;
+                if root.crumb.icon >= 0 : Rectangle {
+                  width: 16px;
+                  Icon {
+                    y: (parent.height - self.height) / 2;
+                    cmds: Icons.place(root.crumb.icon);
+                    tint: Theme.text;
+                  }
+                }
+                Text {
+                    text: root.crumb.label;
+                    color: root.last ? Theme.text : Theme.text-dim;
+                    font-size: Theme.font-size;
+                    font-weight: root.last ? 600 : 400;
+                    vertical-alignment: center;
+                }
+            }
+            lta := TouchArea { clicked => { root.clicked(); } }
+        }
+        if root.crumb.icon != 10 && root.crumb.icon != 11 : Rectangle {
+            width: 18px;
+            border-radius: 5px;
+            background: cta.pressed ? Theme.selection : (cta.has-hover ? Theme.hover : transparent);
+            Icon {
+                cmds: Icons.chevron;
+                stroke: 1.3px;
+                width: 12px;
+                height: 12px;
+                x: 3px;
+                y: (parent.height - self.height) / 2;
+                tint: cta.has-hover ? Theme.text : Theme.text-dim;
+            }
+            cta := TouchArea {
+                clicked => { root.chevron(self.absolute-position.x - 6px, self.absolute-position.y + self.height + 6px); }
+            }
+        }
+    }
+}
+
+component PathBar inherits Rectangle {
+    in property <int> pane;
+    in property <PaneMeta> meta;
+    height: 42px;
+    background: Theme.panel;
+
+    field := Rectangle {
+        x: 8px;
+        y: 7px;
+        width: parent.width - 16px;
+        height: 28px;
+        border-radius: 7px;
+        background: Theme.elevated;
+        border-width: 1px;
+        border-color: fta.has-hover ? Theme.border : Theme.elevated;
+        clip: true;
+        // a click beside the folder names: type a path
+        fta := TouchArea {
+            clicked => {
+                UiState.pane-activated(root.pane);
+                UiState.path-edit-start(root.pane);
+            }
+        }
+        if !root.meta.editing_path : trail := Rectangle {
+            x: 3px;
+            width: parent.width - 6px;
+            clip: true;
+            property <bool> overflow: row.preferred-width > self.width;
+            // a long path keeps its end (the folder you are in) in sight
+            row := HorizontalLayout {
+                x: min(0px, parent.width - self.preferred-width);
+                width: self.preferred-width;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                alignment: start;
+                for c[i] in root.meta.crumbs : CrumbItem {
+                    crumb: c;
+                    last: i == root.meta.crumbs.length - 1;
+                    clicked => {
+                        UiState.pane-activated(root.pane);
+                        UiState.crumb-clicked(root.pane, i);
+                    }
+                    chevron(x, y) => {
+                        UiState.pane-activated(root.pane);
+                        UiState.crumb-menu(root.pane, i, x / 1px, y / 1px);
+                    }
+                }
+            }
+            // the start of a long path fades out instead of being cut mid-letter
+            if trail.overflow : Rectangle {
+                x: 0px;
+                width: 36px;
+                background: @linear-gradient(90deg, Theme.elevated 30%, Theme.elevated.transparentize(100%) 100%);
+            }
+        }
+    }
+    if root.meta.editing_path : TextBox {
+        field-name: @tr("Folder path");
+        x: field.x;
+        y: field.y;
+        width: field.width;
+        height: field.height;
+        border-radius: 7px;
+        auto-focus: true;
+        intercept-nav: true;
+        caret-tick: UiState.path-caret-tick;
+        text <=> UiState.path-edit-text;
+        edited(t) => { UiState.path-edited(t); }
+        special-key(k) => { UiState.path-key(k); }
+        accepted(t) => { UiState.path-submitted(root.pane, t); }
+        cancelled => { UiState.path-edit-cancel(); }
+    }
+}
+
+// ───────────────────────── details table ─────────────────────────
+
+component HeaderCell inherits Rectangle {
+    accessible-role: button;
+    accessible-label: @tr("Sort by ") + root.label;
+    accessible-description: root.meta.sort-col == root.column-id ? (root.meta.sort-asc ? @tr("Ascending") : @tr("Descending")) : "";
+    accessible-action-default => { UiState.pane-activated(root.pane); UiState.sort-clicked(root.pane, root.column-id); }
+    in property <string> label;
+    in property <int> column-id;
+    in property <int> pane;
+    in property <PaneMeta> meta;
+    in property <bool> right: false;
+    background: ta.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        spacing: 0px;
+        alignment: root.right ? end : start;
+        Text {
+            text: root.label;
+            // the sorted column stands out when the list is not in its usual Name ↑ order
+            color: root.meta.sort-col == root.column-id && !(root.column-id == 0 && root.meta.sort-asc)
+                ? Theme.accent : Theme.text-dim;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        if root.meta.sort-col == root.column-id : Rectangle {
+            width: 16px;
+            Icon {
+                cmds: root.meta.sort-asc ? Icons.sort-up : Icons.sort-down;
+                filled: true;
+                stroke: 1px;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            UiState.pane-activated(root.pane);
+            UiState.sort-clicked(root.pane, root.column-id);
+        }
+    }
+}
+
+// Touch surface under a row's cells / the empty list space: press selects (or clears), dragging
+// from it draws a rubber band that selects what it touches.
+component BandPad inherits TouchArea {
+    in property <int> pane;
+    in property <int> ri: -1;            // row index, -1 = empty list space
+    in property <length> origin-x;       // absolute position of the list area
+    in property <length> origin-y;
+    in property <length> scroll-y;
+    in property <length> row-h;
+    in property <length> cell-w;
+    in property <int> cols;
+    property <bool> started;
+    property <bool> ctrl;
+    // mouse wheel: the pane glides (PaneView.wheel); `false` lets the list scroll itself
+    callback wheel(length, bool) -> bool;
+    scroll-event(e) => {
+        if (root.wheel(e.delta-y, e.modifiers.control)) { return accept; }
+        return reject;
+    }
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            root.started = false;
+            root.ctrl = e.modifiers.control;
+            UiState.pane-activated(root.pane);
+            if (root.ri >= 0) {
+                UiState.row-pressed(root.pane, root.ri, e.modifiers.control, e.modifiers.shift);
+            } else {
+                UiState.area-clicked(root.pane, e.modifiers.control);
+            }
+        } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && root.ri >= 0) {
+            UiState.row-middle(root.pane, root.ri);
+        } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+            UiState.pane-activated(root.pane);
+            if (root.ri >= 0) {
+                UiState.row-context(root.pane, root.ri,
+                    root.absolute-position.x + root.mouse-x, root.absolute-position.y + root.mouse-y);
+            } else {
+                UiState.area-context(root.pane,
+                    root.absolute-position.x + root.mouse-x, root.absolute-position.y + root.mouse-y);
+            }
+        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+            root.started = false;
+            UiState.band-active = false;
+        }
+    }
+    moved => {
+        if (root.pressed && (abs(root.mouse-x - root.pressed-x) > 4px || abs(root.mouse-y - root.pressed-y) > 4px)) {
+            UiState.band-pane = root.pane;
+            UiState.band-x0 = root.absolute-position.x + root.pressed-x - root.origin-x;
+            UiState.band-y0 = root.absolute-position.y + root.pressed-y - root.origin-y;
+            UiState.band-x1 = root.absolute-position.x + root.mouse-x - root.origin-x;
+            UiState.band-y1 = root.absolute-position.y + root.mouse-y - root.origin-y;
+            UiState.band-active = true;
+            UiState.band-select({
+                pane: root.pane,
+                x0: UiState.band-x0, y0: UiState.band-y0, x1: UiState.band-x1, y1: UiState.band-y1,
+                scroll: root.scroll-y, row-h: root.row-h, cell-w: root.cell-w, cols: root.cols,
+                first: !root.started, ctrl: root.ctrl,
+            });
+            root.started = true;
+        }
+    }
+}
+
+// "+" (add to the selection) / "−" (take out of it): shown in a row's corner while hovering
+// when something is already selected. The click itself is handled by the row's TouchArea.
+component SelBadge inherits Rectangle {
+    in property <bool> on;           // the row is selected → "−"
+    in property <length> d: 14px;
+    width: root.d;
+    height: root.d;
+    border-radius: root.d / 2;
+    background: root.on ? Theme.danger : Theme.accent;
+    Text {
+        text: root.on ? "−" : "+";
+        color: white;
+        font-size: root.d * 0.85;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component FileLine inherits Rectangle {
+    accessible-role: list-item;
+    accessible-label: root.data.name;
+    accessible-description: (root.data.is-dir ? @tr("Folder") : root.data.kind + " " + root.data.size) + " " + root.data.modified;
+    accessible-item-index: root.data.index;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.data.selected;
+    accessible-action-default => { UiState.access-open(root.pane, root.data.index); }
+    callback wheel(length, bool) -> bool;
+    in property <FileRow> data;
+    in property <int> pane;
+    in property <bool> pane-active;
+    in property <length> available;
+    in property <bool> compact;      // icon + name only
+    in property <bool> sel-any;      // the pane has a selection
+    in property <length> origin-x;   // list area (for the rubber band)
+    in property <length> origin-y;
+    in property <length> scroll-y;
+    height: Theme.row-height;
+    background: root.data.selected ? Theme.selection : ((ta.has-hover || bp.has-hover) ? Theme.hover : transparent);
+    property <bool> badge: root.sel-any && (ta.has-hover || bp.has-hover) && !UiState.dragging && !UiState.band-active;
+    // the whole row picks the item up (as in every other file manager); the rubber band starts
+    // from the empty space of the list
+
+    if row-drop.has-drag && root.data.is-dir : Rectangle {
+        border-width: 2px;
+        border-color: Theme.accent;
+        background: Theme.selection;
+    }
+    row-drop := DropArea {
+        // every row takes the drop (a DropArea that refuses would also hide the pane's own
+        // DropArea below it): folders receive it, anything else hands it to the pane
+        can-drop(ev) => {
+            UiState.drop-pane = root.pane;
+            UiState.drop-x = self.absolute-position.x + ev.position.x;
+            UiState.drop-y = self.absolute-position.y + ev.position.y;
+            UiState.drop-copy = ev.proposed-action == DragAction.copy;
+            UiState.drop-folder = root.data.is-dir;
+            ev.proposed-action
+        }
+        dropped(ev) => {
+            if (root.data.is-dir) {
+                UiState.drop-on-folder(root.pane, root.data.index, ev.proposed-action == DragAction.copy ? 1 : 2);
+            } else {
+                UiState.drop-on-pane(root.pane, ev.proposed-action == DragAction.copy ? 1 : 2);
+            }
+            return ev.proposed-action;
+        }
+    }
+    if root.data.cursor : Rectangle {
+        border-width: 1px;
+        border-color: root.pane-active ? Theme.accent : Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 0px;
+        Rectangle {
+            width: 24px;
+            FileIcon {
+                is-dir: root.data.is-dir;
+                is-archive: root.data.is-archive;
+                icon: root.data.icon;
+                has-icon: root.data.has-icon;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        nm := Text {
+            text: root.data.name;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            font-italic: root.data.is-link;
+            font-weight: root.data.is-dir ? 600 : 400;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        for col in UiState.columns : Rectangle {
+            visible: !root.compact && col.shown && root.available >= col.needed * 1px;
+            width: self.visible ? (col.pixels + 8) * 1px : 0px;
+            Text {
+                x: 8px;
+                width: col.pixels * 1px;
+                text: col.key == 1 ? root.data.size : col.key == 2 ? root.data.modified
+                    : col.key == 3 ? root.data.kind : root.data.perms;
+                color: Theme.text-dim;
+                font-size: col.key == 4 ? 11px : 12px;
+                font-family: col.key == 4 ? "monospace" : "";
+                overflow: elide;
+                horizontal-alignment: col.key == 1 ? right : left;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if root.badge : SelBadge {
+        x: 1px;
+        y: 1px;
+        d: 13px;
+        on: root.data.selected;
+    }
+    bp := BandPad {
+        width: 100%;
+        height: 100%;
+        pane: root.pane;
+        ri: root.data.index;
+        origin-x: root.origin-x;
+        origin-y: root.origin-y;
+        scroll-y: root.scroll-y;
+        row-h: root.height;
+        cell-w: 0px;
+        cols: 1;
+        wheel(d,ctrl) => { return root.wheel(d,ctrl); }
+    }
+    DragArea {
+        x: 0px;
+        width: 100%;
+        height: 100%;
+        allow-copy: true;
+        allow-move: true;
+        data: UiState.drag-data;
+        changed dragging => {
+            if (self.dragging) { UiState.drag-started(root.pane); }
+        }
+        drag-finished(a) => { UiState.drag-ended(); }
+        ta := TouchArea {
+            scroll-event(e) => {
+                if (root.wheel(e.delta-y, e.modifiers.control)) { return accept; }
+                return reject;
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    UiState.pane-activated(root.pane);
+                    // on the +/- badge: toggle this row (what Ctrl+click does)
+                    UiState.row-pressed(root.pane, root.data.index,
+                        e.modifiers.control || (root.badge && self.mouse-x < 26px), e.modifiers.shift);
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.middle) {
+                    UiState.row-middle(root.pane, root.data.index);
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                    UiState.pane-activated(root.pane);
+                    UiState.row-context(root.pane, root.data.index,
+                        self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+    }
+}
+
+// "Today  (12)" ─────── : a group header. The arrow collapses / expands the group, the rest
+// of the header selects its items (as in Windows Explorer).
+component GroupHeader inherits Rectangle {
+    accessible-role: button;
+    accessible-label: root.data.name;
+    accessible-expandable: true;
+    accessible-expanded: !root.data.collapsed;
+    accessible-action-default => { UiState.access-open(root.pane, root.data.index); }
+    callback wheel(length, bool) -> bool;
+    in property <FileRow> data;
+    in property <int> pane;
+    in property <bool> pane-active;
+    in property <bool> big;          // grid / gallery: a taller, larger heading
+    in property <bool> plain;        // Gallery: just the month, like a photo app
+    background: hta.has-hover && !root.plain ? Theme.hover : transparent;
+    if root.data.cursor : Rectangle {
+        border-width: 1px;
+        border-radius: 3px;
+        border-color: root.plain ? transparent : (root.pane-active ? Theme.accent : Theme.border);
+        // Gallery: the heading under the cursor is underlined instead of boxed
+        if root.plain : Rectangle {
+            y: parent.height - 2px;
+            height: 2px;
+            width: 60px;
+            x: 8px;
+            background: root.pane-active ? Theme.accent : Theme.border;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 8px;
+        if !root.plain : Text {
+            width: 16px;
+            text: root.data.collapsed ? "▸" : "▾";
+            color: Theme.text-dim;
+            font-size: root.big ? 15px : 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.data.name;
+            color: root.plain ? Theme.text : Theme.accent;
+            font-size: root.plain ? 16px : (root.big ? 15px : Theme.font-size);
+            font-weight: root.plain ? 700 : 600;
+            vertical-alignment: root.plain ? bottom : center;
+        }
+        Text {
+            text: root.plain ? root.data.count : "(" + root.data.count + ")";
+            color: Theme.text-dim;
+            font-size: 12px;
+            vertical-alignment: root.plain ? bottom : center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            if !root.plain : Rectangle {
+                y: (parent.height - 1px) / 2;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+    }
+    hta := TouchArea {
+        scroll-event(e) => {
+            if (root.wheel(e.delta-y, e.modifiers.control)) { return accept; }
+            return reject;
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                UiState.pane-activated(root.pane);
+                UiState.group-clicked(root.pane, root.data.index, !root.plain && self.mouse-x < 30px, e.modifiers.control);
+            } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                UiState.pane-activated(root.pane);
+                UiState.area-context(root.pane,
+                    self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+}
+
+component DetailsRow inherits Rectangle {
+    in property <FileRow> data;
+    in property <int> pane;
+    in property <bool> pane-active;
+    in property <length> available;
+    in property <bool> compact;
+    in property <bool> sel-any;
+    in property <length> origin-x;
+    in property <length> origin-y;
+    in property <length> scroll-y;
+    // mouse wheel over the row: the pane glides (see PaneView.wheel)
+    callback wheel(length, bool) -> bool;
+    height: Theme.row-height;
+    if root.data.is-header : GroupHeader {
+        data: root.data;
+        pane: root.pane;
+        pane-active: root.pane-active;
+        wheel(d,ctrl) => { return root.wheel(d,ctrl); }
+    }
+    if !root.data.is-header : FileLine {
+        data: root.data;
+        pane: root.pane;
+        pane-active: root.pane-active;
+        available: root.available;
+        compact: root.compact;
+        sel-any: root.sel-any;
+        origin-x: root.origin-x;
+        origin-y: root.origin-y;
+        scroll-y: root.scroll-y;
+        wheel(d,ctrl) => { return root.wheel(d,ctrl); }
+    }
+}
+
+// ───────────────────────── grid view ─────────────────────────
+
+component GridCell inherits Rectangle {
+    accessible-role: list-item;
+    accessible-label: root.cell.name;
+    accessible-description: (root.cell.is-dir ? @tr("Folder") : root.cell.kind + " " + root.cell.size) + " " + root.cell.modified;
+    accessible-item-index: root.cell.index;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.cell.selected;
+    accessible-action-default => { UiState.access-open(root.pane, root.cell.index); }
+    callback wheel(length, bool) -> bool;
+    in property <FileRow> cell;
+    in property <int> pane;
+    in property <bool> pane-active;
+    in property <bool> sel-any;
+    in property <bool> gallery;      // a picture tile: the image fills it, no name
+    in property <length> tile-h: 104px;
+    height: root.tile-h;
+    border-radius: root.gallery ? 2px : 4px;
+    background: root.gallery ? transparent
+        : (root.cell.selected ? Theme.selection : (ta.has-hover ? Theme.hover : transparent));
+    property <bool> badge: root.sel-any && ta.has-hover && !UiState.dragging && !UiState.band-active;
+    border-width: root.cell.cursor && !root.gallery ? 1px : 0px;
+    border-color: root.pane-active ? Theme.accent : Theme.border;
+    if root.gallery : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 2px;
+        clip: true;
+        background: Theme.panel;
+        if root.cell.has-thumb : Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.cell.thumb;
+            image-fit: cover;
+        }
+        if !root.cell.has-thumb : Icon {
+            cmds: Icons.picture;
+            tint: Theme.text-dim;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        if ta.has-hover && !root.cell.selected : Rectangle {
+            background: #ffffff.with-alpha(0.08);
+        }
+        if root.cell.selected : Rectangle {
+            background: Theme.accent.with-alpha(0.25);
+            border-width: 3px;
+            border-radius: 2px;
+            border-color: Theme.accent;
+        }
+        if root.cell.cursor && !root.cell.selected : Rectangle {
+            border-width: 2px;
+            border-radius: 2px;
+            border-color: root.pane-active ? Theme.accent : Theme.border;
+        }
+    }
+    if !root.gallery : VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        Rectangle {
+            height: root.tile-h - 48px;
+            if !root.cell.has-thumb : FileIcon {
+                size: max(24px, parent.height * 0.72);
+                is-dir: root.cell.is-dir;
+                is-archive: root.cell.is-archive;
+                icon: root.cell.icon;
+                has-icon: root.cell.has-icon;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+            property <length> thumb-width: min(self.width, self.height * root.cell.thumb-aspect);
+            property <length> thumb-height: min(self.height, self.width / max(0.01, root.cell.thumb-aspect));
+            if root.cell.has-thumb : Rectangle {
+                width: parent.thumb-width;
+                height: parent.thumb-height;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 5px;
+                clip: true;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.cell.thumb;
+                    image-fit: contain;
+                }
+            }
+            // Let a long duration extend past a narrow portrait frame, but stay inside the cell.
+            if root.cell.media-time != "" : Rectangle {
+                height: 15px;
+                width: min(parent.width, duration-text.preferred-width + 8px);
+                x: max(0px, (parent.width + max(parent.thumb-width, self.width)) / 2 - self.width - 2px);
+                y: max(0px, (parent.height + parent.thumb-height) / 2 - self.height - 2px);
+                background: #000000cf;
+                border-radius: 4px;
+                duration-text := Text {
+                    text: root.cell.media-time;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // fixed two-line box: whatever the name is, it never leaves the cell
+        Rectangle {
+            height: 32px;
+            clip: true;
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.cell.short-name;
+                color: Theme.text;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: top;
+                wrap: char-wrap;
+                overflow: elide;
+            }
+        }
+    }
+    if cell-drop.has-drag && root.cell.is-dir : Rectangle {
+        border-width: 2px;
+        border-radius: 4px;
+        border-color: Theme.accent;
+        background: Theme.selection;
+    }
+    cell-drop := DropArea {
+        // see DetailsRow: never refuse, hand non-folders to the pane
+        can-drop(ev) => {
+            UiState.drop-pane = root.pane;
+            UiState.drop-x = self.absolute-position.x + ev.position.x;
+            UiState.drop-y = self.absolute-position.y + ev.position.y;
+            UiState.drop-copy = ev.proposed-action == DragAction.copy;
+            UiState.drop-folder = root.cell.is-dir;
+            ev.proposed-action
+        }
+        dropped(ev) => {
+            if (root.cell.is-dir) {
+                UiState.drop-on-folder(root.pane, root.cell.index, ev.proposed-action == DragAction.copy ? 1 : 2);
+            } else {
+                UiState.drop-on-pane(root.pane, ev.proposed-action == DragAction.copy ? 1 : 2);
+            }
+            return ev.proposed-action;
+        }
+    }
+    if root.badge : SelBadge {
+        x: 4px;
+        y: 4px;
+        d: 18px;
+        on: root.cell.selected;
+    }
+    DragArea {
+        width: 100%;
+        height: 100%;
+        allow-copy: true;
+        allow-move: true;
+        data: UiState.drag-data;
+        changed dragging => {
+            if (self.dragging) { UiState.drag-started(root.pane); }
+        }
+        drag-finished(a) => { UiState.drag-ended(); }
+        ta := TouchArea {
+            scroll-event(e) => {
+                if (root.wheel(e.delta-y, e.modifiers.control)) { return accept; }
+                return reject;
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    UiState.pane-activated(root.pane);
+                    UiState.row-pressed(root.pane, root.cell.index,
+                        e.modifiers.control || (root.badge && self.mouse-x < 30px && self.mouse-y < 30px), e.modifiers.shift);
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.middle) {
+                    UiState.row-middle(root.pane, root.cell.index);
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                    UiState.pane-activated(root.pane);
+                    UiState.row-context(root.pane, root.cell.index,
+                        self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+    }
+}
+
+// ───────────────────────── the pane ─────────────────────────
+
+export component PaneView inherits Rectangle {
+    out property <float> drop-x0: area.absolute-position.x / 1px;
+    out property <float> drop-y0: area.absolute-position.y / 1px;
+    out property <float> drop-x1: self.visible ? self.drop-x0 + area.width / 1px : 0;
+    out property <float> drop-y1: self.drop-y0 + area.height / 1px;
+    in property <bool> external-hover;
+    in property <int> index;
+    property <PaneMeta> meta: UiState.panes[root.index];
+    property <bool> is-active: UiState.active-pane == root.index;
+    property <bool> grid-mode: root.meta.view-mode == 1 || root.meta.view-mode == 2 || root.meta.gallery;
+    property <bool> compact: root.meta.view-mode == 3 && !root.meta.gallery;
+    // line heights and tile widths come from model.rs (Layout)
+    property <length> cell-w: UiState.tile-width * 1px;
+    property <length> scrub-w: root.meta.gallery && root.meta.marks.length > 0 ? 56px : 0px;
+    // px the Gallery's justified rows may fill
+    property <length> tiles-w: glist.visible-width - root.scrub-w;
+    property <length> cursor-top: root.meta.cursor-top;
+    property <int> cols: Math.max(1, Math.floor((root.width - 24px) / root.cell-w));
+    property <int> cursor-row: root.meta.cursor-row;
+
+    // explicit sizes keep the parent layout from asking our children (breaks the narrow<->width loop)
+    min-width: 260px;
+    preferred-width: 420px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: root.is-active ? Theme.accent : Theme.border;
+    clip: true;
+
+    init => {
+        UiState.grid-columns(root.index, root.cols);
+        UiState.grid-width(root.index, root.tiles-w / 1px);
+    }
+    changed tiles-w => { UiState.grid-width(root.index, root.tiles-w / 1px); }
+    changed cols => { UiState.grid-columns(root.index, root.cols); }
+    changed cursor-row => { root.reveal(); }
+    changed cursor-top => { root.reveal(); }
+
+    // The grid's lines sit at the exact y the layout (model.rs) gives them, so a jump to a
+    // line or a y is exact at once.
+    function grid-max-scroll() -> length {
+        return Math.max(0px, glist.content-height - glist.visible-height);
+    }
+    function scroll-grid-to(y: length) {
+        root.wheel-gliding = false;
+        glist.content-y = -Math.clamp(y, 0px, root.grid-max-scroll());
+    }
+    function scroll-grid-to-line(line: int, y: length) {
+        root.scroll-grid-to(y);
+    }
+    // tell Rust which band is on screen: it keeps just the lines around it
+    function report-grid() {
+        UiState.grid-scrolled(root.index, -glist.content-y / 1px, glist.visible-height / 1px);
+    }
+
+    // ── mouse wheel ──
+    // Slint moves a list 60 px at once per notch; here a notch glides ~96 px over ~150 ms.
+    // A touchpad's many small steps are followed as they come (they are smooth already).
+    property <length> wheel-target;
+    property <bool> wheel-gliding: false;
+    function view-y() -> length {
+        return root.grid-mode ? glist.content-y : list.content-y;
+    }
+    function view-min() -> length {
+        return root.grid-mode ? Math.min(0px, glist.visible-height - glist.content-height)
+            : Math.min(0px, list.visible-height - list.content-height);
+    }
+    function set-view-y(y: length) {
+        if (root.grid-mode) { glist.content-y = y; } else { list.content-y = y; }
+    }
+    function wheel(dy: length, ctrl: bool) -> bool {
+        if (dy == 0px) { return false; }
+        if (ctrl && root.grid-mode) {
+            root.wheel-gliding = false;
+            UiState.grid-zoom(dy / 1px);
+            return true;
+        }
+        if (Math.abs(dy / 1px) < 30) {
+            root.wheel-gliding = false;
+            root.set-view-y(Math.clamp(root.view-y() + dy, root.view-min(), 0px));
+            return true;
+        }
+        if (!root.wheel-gliding) { root.wheel-target = root.view-y(); }
+        root.wheel-target = Math.clamp(root.wheel-target + dy * 1.6, root.view-min(), 0px);
+        root.wheel-gliding = true;
+        return true;
+    }
+    glide := Timer {
+        interval: 12ms;
+        running: root.wheel-gliding;
+        triggered => {
+            let d = root.wheel-target - root.view-y();
+            if (Math.abs(d / 1px) < 1) {
+                root.set-view-y(root.wheel-target);
+                root.wheel-gliding = false;
+            } else {
+                root.set-view-y(root.view-y() + d * 0.3);
+            }
+        }
+    }
+
+    // keep the cursor row on screen when it moves by keyboard
+    function reveal() {
+        root.wheel-gliding = false;
+        if (root.grid-mode) {
+            // Rust knows the line layout (group headers are shorter than cell lines)
+            let top = root.meta.cursor-top;
+            let h = root.meta.cursor-h;
+            if (top + glist.content-y < 0) {
+                root.scroll-grid-to(top);
+            } else if (top + h + glist.content-y > glist.visible-height) {
+                root.scroll-grid-to(top + h - glist.visible-height);
+            }
+        } else {
+            let top = root.cursor-row * Theme.row-height;
+            if (top + list.content-y < 0) {
+                list.content-y = -top;
+            } else if (top + Theme.row-height + list.content-y > list.visible-height) {
+                list.content-y = -(top + Theme.row-height - list.visible-height);
+            }
+        }
+    }
+
+    VerticalLayout {
+        pb := PathBar { pane: root.index; meta: root.meta; }
+        if !UiState.hide-single-tab || root.meta.tabs.length > 1 : TabBar { pane: root.index; meta: root.meta; pane-active: root.is-active; }
+
+        if !root.grid-mode && !root.compact : Rectangle {
+            height: 26px;
+            background: Theme.bg;   // one sheet with the active tab above and the rows below
+            Rectangle {
+                x: 8px;
+                y: parent.height - 1px;
+                width: parent.width - 16px;
+                height: 1px;
+                background: Theme.border;
+            }
+            HorizontalLayout {
+                // x/y/width/height pin the layout to the header so its (narrow-dependent)
+                // children never feed back into the pane's own size
+                x: 0px;
+                y: 0px;
+                width: list.visible-width;
+                height: parent.height;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 0px;
+                Rectangle { width: 24px; }
+                HeaderCell { label: @tr("Name"); column-id: 0; pane: root.index; meta: root.meta; horizontal-stretch: 1; }
+                for col in UiState.columns : Rectangle {
+                    visible: col.shown && list.visible-width >= col.needed * 1px;
+                    width: self.visible ? (col.pixels + 8) * 1px : 0px;
+                    clip: true;
+                    if col.key != 4 : HeaderCell {
+                        x: 8px;
+                        width: col.pixels * 1px;
+                        label: col.key == 1 ? @tr("Size") : col.key == 3 ? @tr("Type")
+                            : root.meta.recent ? @tr("Last used") : @tr("Modified");
+                        column-id: col.key;
+                        pane: root.index;
+                        meta: root.meta;
+                        right: col.key == 1;
+                    }
+                    if col.key == 4 : Text {
+                        x: 8px;
+                        width: col.pixels * 1px;
+                        text: @tr("Permissions");
+                        color: Theme.text-dim;
+                        font-size: 11px;
+                        font-weight: 600;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        area := Rectangle {
+            accessible-role: AccessibleRole.list;
+            accessible-label: (root.index == 0 ? @tr("Left pane ") : @tr("Right pane ")) + root.meta.path;
+            accessible-item-count: UiState.rows[root.index].length;
+            vertical-stretch: 1;
+            BandPad {
+                pane: root.index;
+                ri: -1;
+                origin-x: area.absolute-position.x;
+                origin-y: area.absolute-position.y;
+                scroll-y: root.grid-mode ? glist.content-y : list.content-y;
+                row-h: Theme.row-height;
+                cell-w: root.grid-mode ? root.cell-w : 0px;
+                cols: root.cols;
+                wheel(d,ctrl) => { return root.wheel(d,ctrl); }
+            }
+            // whole list area = drop into this pane's folder (folder rows/cells are above it)
+            pane-drop := DropArea {
+                can-drop(ev) => {
+                    UiState.drop-pane = root.index;
+                    UiState.drop-x = self.absolute-position.x + ev.position.x;
+                    UiState.drop-y = self.absolute-position.y + ev.position.y;
+                    UiState.drop-copy = ev.proposed-action == DragAction.copy;
+                    UiState.drop-folder = false;
+                    ev.proposed-action
+                }
+                dropped(ev) => {
+                    UiState.drop-on-pane(root.index, ev.proposed-action == DragAction.copy ? 1 : 2);
+                    return ev.proposed-action;
+                }
+            }
+
+            list := ListView {
+                visible: !root.grid-mode;
+                for r in UiState.rows[root.index] : DetailsRow {
+                    data: r;
+                    pane: root.index;
+                    pane-active: root.is-active;
+                    available: list.visible-width;
+                    compact: root.compact;
+                    sel-any: root.meta.has-selection;
+                    origin-x: area.absolute-position.x;
+                    origin-y: area.absolute-position.y;
+                    scroll-y: list.content-y;
+                    wheel(d,ctrl) => { return root.wheel(d,ctrl); }
+                }
+            }
+            glist := ScrollView {
+                visible: root.grid-mode;
+                content-width: self.visible-width;
+                content-height: root.meta.content-h * 1px;
+                horizontal-scrollbar-policy: always-off;
+                // the Gallery has its timeline on the right instead of a scroll bar
+                vertical-scrollbar-policy: root.meta.gallery ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+                init => { root.report-grid(); }
+                changed content-y => { root.report-grid(); }
+                changed visible-height => { root.report-grid(); }
+                for grow in UiState.grid[root.index] : Rectangle {
+                    x: 0px;
+                    y: grow.top * 1px;
+                    width: glist.visible-width;
+                    height: grow.height * 1px;
+                    // the gaps between tiles: rubber band, right click and the wheel as on empty space
+                    BandPad {
+                        pane: root.index;
+                        ri: -1;
+                        origin-x: area.absolute-position.x;
+                        origin-y: area.absolute-position.y;
+                        scroll-y: glist.content-y;
+                        row-h: Theme.row-height;
+                        cell-w: root.cell-w;
+                        cols: root.cols;
+                        wheel(d,ctrl) => { return root.wheel(d,ctrl); }
+                    }
+                    if grow.is-header : GroupHeader {
+                        y: root.meta.gallery ? 10px : 4px;
+                        height: parent.height - (root.meta.gallery ? 16px : 6px);
+                        data: grow.header;
+                        pane: root.index;
+                        pane-active: root.is-active;
+                        big: true;
+                        plain: root.meta.gallery;
+                        wheel(d,ctrl) => { return root.wheel(d,ctrl); }
+                    }
+                    if !grow.is-header : HorizontalLayout {
+                        padding-left: 8px;
+                        padding-top: root.meta.gallery ? 0px : 2px;
+                        spacing: root.meta.gallery ? 4px : 0px;
+                        alignment: start;
+                        for cell in grow.cells : GridCell {
+                            width: cell.tile-w * 1px;
+                            cell: cell;
+                            pane: root.index;
+                            pane-active: root.is-active;
+                            sel-any: root.meta.has-selection;
+                            gallery: root.meta.gallery;
+                            tile-h: grow.tile-h * 1px;
+                            wheel(d,ctrl) => { return root.wheel(d,ctrl); }
+                        }
+                    }
+                }
+            }
+
+            // Gallery timeline: years down the right edge; click or drag to jump
+            if root.scrub-w > 0 : Rectangle {
+                x: glist.visible-width - root.scrub-w;
+                y: 0px;
+                width: root.scrub-w;
+                height: glist.height;
+                property <length> track: self.height - 24px;
+                property <float> total: Math.max(1, root.meta.content-h - glist.visible-height / 1px);
+                // where the view is now
+                Rectangle {
+                    x: parent.width - 6px;
+                    y: 12px + parent.track * Math.min(1, Math.max(0, -glist.content-y / 1px / parent.total));
+                    width: 3px;
+                    height: 18px;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
+                }
+                function jump(at: length) {
+                    root.wheel-gliding = false;
+                    let f = Math.min(1, Math.max(0, (at - 12px) / self.track));
+                    glist.content-y = -Math.min(root.meta.content-h * 1px - glist.visible-height, f * self.total * 1px);
+                }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) { parent.jump(self.mouse-y); }
+                    }
+                    moved => { if (self.pressed) { parent.jump(self.mouse-y); } }
+                }
+                // a year label jumps to exactly where that year starts
+                for m in root.meta.marks : Rectangle {
+                    x: 0px;
+                    y: 6px + parent.track * Math.min(1, m.y / parent.total);
+                    width: parent.width - 8px;
+                    height: 18px;
+                    Text {
+                        x: 0px;
+                        width: parent.width - 6px;
+                        text: m.label;
+                        color: mta.has-hover ? Theme.text : Theme.text-dim;
+                        font-size: 11px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    mta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.scroll-grid-to-line(m.row, m.y * 1px); }
+                    }
+                }
+            }
+
+            // drop target: the whole pane is lit unless a folder row is the target
+            if root.external-hover || (UiState.dragging && UiState.drop-pane == root.index && !UiState.drop-folder) : Rectangle {
+                border-width: 2px;
+                border-color: Theme.accent;
+            }
+            // rubber band
+            if UiState.band-active && UiState.band-pane == root.index : Rectangle {
+                x: min(UiState.band-x0, UiState.band-x1);
+                y: min(UiState.band-y0, UiState.band-y1);
+                width: max(UiState.band-x0, UiState.band-x1) - min(UiState.band-x0, UiState.band-x1);
+                height: max(UiState.band-y0, UiState.band-y1) - min(UiState.band-y0, UiState.band-y1);
+                background: Theme.accent.with-alpha(0.18);
+                border-width: 1px;
+                border-color: Theme.accent;
+            }
+            // little badge next to the pointer: "+" = copy, arrow = move
+            if UiState.dragging && UiState.drop-pane == root.index : Rectangle {
+                x: UiState.drop-x - area.absolute-position.x + 14px;
+                y: UiState.drop-y - area.absolute-position.y + 14px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: UiState.drop-copy ? Theme.accent : Theme.text-dim;
+                Text {
+                    text: UiState.drop-copy ? "+" : "→";
+                    color: white;
+                    font-size: 14px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            if root.meta.loading : Rectangle {
+                y: 0px;
+                height: 2px;
+                background: Theme.accent;
+            }
+            if root.meta.error != "" : Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.meta.error;
+                color: Theme.danger;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.meta.error == "" && !root.meta.loading && UiState.rows[root.index].length == 0 : Text {
+                width: parent.width;
+                height: parent.height;
+                text: @tr("Nothing here");
+                color: Theme.text-dim;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // address-bar suggestions: folders that continue the typed path
+    if root.meta.editing_path && UiState.completions.length > 0 : Rectangle {
+        x: 8px;
+        y: pb.y + pb.height - 6px;
+        width: parent.width - 16px;
+        height: min(UiState.completions.length, 8) * 24px + 2px;
+        background: Theme.elevated;
+        border-width: 1px;
+        border-color: Theme.accent;
+        border-radius: 4px;
+        clip: true;
+        property <int> ci: UiState.comp-index;
+        changed ci => {
+            if (self.ci >= 0) {
+                let top = self.ci * 24px;
+                if (top + clist.content-y < 0) {
+                    clist.content-y = -top;
+                } else if (top + 24px + clist.content-y > clist.visible-height) {
+                    clist.content-y = -(top + 24px - clist.visible-height);
+                }
+            }
+        }
+        clist := ListView {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            for name[i] in UiState.completions : Rectangle {
+                height: 24px;
+                background: i == UiState.comp-index ? Theme.selection : (cta.has-hover ? Theme.hover : transparent);
+                HorizontalLayout {
+                    padding-left: 8px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 16px;
+                        Icon {
+                            cmds: Icons.folder;
+                            tint: Theme.folder;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                    Text {
+                        text: name;
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                cta := TouchArea {
+                    clicked => { UiState.completion-picked(i); }
+                }
+            }
+        }
+    }
+}
